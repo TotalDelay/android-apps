@@ -59,9 +59,6 @@ class LightController private constructor(context: Context) {
         private const val PREFS = "light"
         private const val KEY_ADDRESS = "address"
         private const val KEY_NAME = "name"
-        // The last brightness levels the light took, sent again after every colour / white preset.
-        private const val KEY_BRIGHTNESS = "brightness"
-        private const val KEY_WHITE_BRIGHTNESS = "white_brightness"
 
         @Volatile private var instance: LightController? = null
 
@@ -80,17 +77,11 @@ class LightController private constructor(context: Context) {
     private val _connection = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     val connection: StateFlow<ConnectionState> = _connection.asStateFlow()
 
-    /** Starts from the brightness levels remembered from last time, so the widget can use them too. */
-    private val remembered = LightState(
-        brightness = prefs.getInt(KEY_BRIGHTNESS, -1).takeIf { it in 0..255 },
-        whiteBrightness = prefs.getInt(KEY_WHITE_BRIGHTNESS, -1).takeIf { it in 0..255 },
-    )
-
-    private val _light = MutableStateFlow(remembered)
+    private val _light = MutableStateFlow(LightState())
     val light: StateFlow<LightState> = _light.asStateFlow()
 
     /** What the light has actually accepted (or reported). [light] returns to this when sending fails. */
-    @Volatile private var confirmed = remembered
+    @Volatile private var confirmed = LightState()
 
     /** True when the phone currently uses the light as a Bluetooth speaker. */
     private val _speakerInUse = MutableStateFlow(false)
@@ -153,30 +144,12 @@ class LightController private constructor(context: Context) {
     /** iLink sends mode 3 when opening its white tab. */
     fun selectMode(mode: Int) = send(LightCommand.selectMode(mode))
 
-    /**
-     * Queues any command. Replaces an older queued command with the same code.
-     * A colour or white preset is followed by the remembered brightness for that mode
-     * (see [withRememberedBrightness]), because the light jumps to full on those.
-     */
+    /** Queues any command. Replaces an older queued command with the same code. */
     fun send(cmd: LightCommand) {
-        enqueue(cmd)
-        wake.trySend(Unit)
-    }
-
-    private fun enqueue(cmd: LightCommand) {
-        val group = withRememberedBrightness(cmd, _light.value)
         // Show the change at once; it is rolled back if the light can't be reached.
-        group.forEach { c -> _light.update { it.applying(c) } }
-        queue.add(*group.toTypedArray())
-        Log.d(TAG, "queued ${group.joinToString(", ")}")
-    }
-
-    /** Saves the brightness levels the light now has, for the next start (app or widget). */
-    private fun saveLevels(s: LightState) {
-        val edit = prefs.edit()
-        s.brightness?.let { edit.putInt(KEY_BRIGHTNESS, it) }
-        s.whiteBrightness?.let { edit.putInt(KEY_WHITE_BRIGHTNESS, it) }
-        edit.apply()
+        _light.update { it.applying(cmd) }
+        queue.add(cmd)
+        wake.trySend(Unit)
     }
 
     /**
@@ -187,7 +160,10 @@ class LightController private constructor(context: Context) {
     suspend fun sendAndWait(vararg cmds: LightCommand): Boolean {
         val done = CompletableDeferred<Boolean>()
         synchronized(waiters) {
-            for (cmd in cmds) enqueue(cmd)
+            for (cmd in cmds) {
+                _light.update { it.applying(cmd) }
+                queue.add(cmd)
+            }
             waiters.add(done)
         }
         wake.trySend(Unit)
@@ -297,11 +273,7 @@ class LightController private constructor(context: Context) {
             val cmd = queue.poll() ?: return
             val t = SystemClock.elapsedRealtime()
             if (execute(cmd)) {
-                val before = confirmed
                 confirmed = confirmed.applying(cmd)
-                if (confirmed.brightness != before.brightness || confirmed.whiteBrightness != before.whiteBrightness) {
-                    saveLevels(confirmed)
-                }
                 Log.d(TAG, "sent $cmd in ${SystemClock.elapsedRealtime() - t} ms")
                 continue
             }
@@ -470,7 +442,6 @@ class LightController private constructor(context: Context) {
         Log.d(TAG, "light says $reply")
         P.parseLedStatus(reply)?.let { s ->
             confirmed = confirmed.copy(power = s.power, brightness = s.brightness)
-            saveLevels(confirmed)
             // Keep showing anything still waiting to be sent on top of what the light reports.
             _light.value = queue.snapshot().fold(confirmed) { st, c -> st.applying(c) }
         }

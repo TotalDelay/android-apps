@@ -27,23 +27,6 @@ class LightCommand(val code: Int, val payload: ByteArray) {
 }
 
 /**
- * The light resets itself to full brightness when it gets a colour or a white preset.
- * This returns [cmd] followed by the brightness [state] remembers for that mode, so the
- * light ends up where the slider is: colour brightness after a colour, white brightness
- * after a white preset. Nothing is added while that brightness is still unknown.
- */
-fun withRememberedBrightness(cmd: LightCommand, state: LightState): List<LightCommand> {
-    val follow = when (cmd.code) {
-        P.CMD_RGB -> state.brightness?.let { LightCommand.brightness(it) }
-        // In white mode the slider shows the white level, or the colour level while that is unknown.
-        P.CMD_WHITE_PRESET ->
-            (state.whiteBrightness ?: state.brightness)?.let { LightCommand.whiteBrightness(it) }
-        else -> null
-    }
-    return if (follow == null) listOf(cmd) else listOf(cmd, follow)
-}
-
-/**
  * Pending commands, sent one at a time. Adding a command drops any older queued
  * command with the same code, so while a slider is dragged only the newest value
  * waits to go out. The newest command moves to the back, keeping "last action wins"
@@ -52,15 +35,10 @@ fun withRememberedBrightness(cmd: LightCommand, state: LightState): List<LightCo
 class CommandQueue {
     private val items = ArrayDeque<LightCommand>()
 
-    /**
-     * Adds [cmds] together, in order, at the back. Older queued commands with any of
-     * their codes are dropped first, so a colour and its brightness always stay in that
-     * order (a waiting brightness never ends up before a newer colour).
-     */
     @Synchronized
-    fun add(vararg cmds: LightCommand) {
-        items.removeAll { old -> cmds.any { it.code == old.code } }
-        cmds.forEach { items.addLast(it) }
+    fun add(cmd: LightCommand) {
+        items.removeAll { it.code == cmd.code }
+        items.addLast(cmd)
     }
 
     @Synchronized
