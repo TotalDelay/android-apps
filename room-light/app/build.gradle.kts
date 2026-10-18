@@ -40,4 +40,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Real JSON classes for unit tests (the phone has its own copy built in).
+    testImplementation("org.json:json:20260814")
 }
