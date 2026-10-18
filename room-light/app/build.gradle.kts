@@ -42,6 +42,8 @@ dependencies {
     implementation("androidx.startup:startup-runtime:1.2.0")
 
     testImplementation("junit:junit:4.13.2")
+    // A pretend clock for the brightness press timing tests.
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // Real JSON classes for unit tests (the phone has its own copy built in).
     testImplementation("org.json:json:20260814")
 }
