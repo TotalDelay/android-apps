@@ -1,5 +1,6 @@
 package com.david.roomlight.ui
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,6 +43,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -48,6 +53,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.david.roomlight.data.Hsv
 import com.david.roomlight.data.hsvToRgb
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -142,9 +149,15 @@ fun HueSaturationWheel(
 ) {
     val update by rememberUpdatedState(onChange)
     val thumbColor = rgbColor(hsvToRgb(hue, saturation, 1f))
+    var sizePx by remember { mutableIntStateOf(0) }
+    // The wheel is drawn pixel by pixel once (exact colours, no seams), off the main thread.
+    val wheel by produceState<ImageBitmap?>(null, sizePx) {
+        if (sizePx > 0) value = withContext(Dispatchers.Default) { wheelBitmap(sizePx) }
+    }
     Canvas(
         modifier
             .aspectRatio(1f)
+            .onSizeChanged { sizePx = it.width }
             .pointerInput(Unit) {
                 fun pick(p: Offset) {
                     val r = size.width / 2f
@@ -167,8 +180,13 @@ fun HueSaturationWheel(
             },
     ) {
         val r = size.minDimension / 2f
-        drawCircle(Brush.sweepGradient(HUES, center), r)
-        drawCircle(Brush.radialGradient(listOf(Color.White, Color.White.copy(alpha = 0f)), center, r), r)
+        val bitmap = wheel
+        if (bitmap != null && bitmap.width == size.width.toInt()) {
+            drawImage(bitmap)
+        } else {
+            drawCircle(Brush.sweepGradient(HUES, center), r)
+            drawCircle(Brush.radialGradient(listOf(Color.White, Color.White.copy(alpha = 0f)), center, r), r)
+        }
         val a = Math.toRadians(hue.toDouble())
         val p = Offset(center.x + cos(a).toFloat() * saturation * r, center.y + sin(a).toFloat() * saturation * r)
         val tr = 14.dp.toPx()
@@ -176,6 +194,25 @@ fun HueSaturationWheel(
         drawCircle(thumbColor, tr, p)
         drawCircle(Color.White, tr, p, style = Stroke(3.dp.toPx()))
     }
+}
+
+private fun wheelBitmap(size: Int): ImageBitmap {
+    val pixels = IntArray(size * size)
+    val r = size / 2f
+    for (y in 0 until size) {
+        for (x in 0 until size) {
+            val dx = x + 0.5f - r
+            val dy = y + 0.5f - r
+            val d = hypot(dx, dy) / r
+            if (d > 1.02f) continue
+            val deg = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
+            val rgb = hsvToRgb((deg + 360f) % 360f, d.coerceAtMost(1f), 1f)
+            // Soft one-pixel edge.
+            val alpha = ((1.02f - d) / 0.02f * 255f).toInt().coerceIn(0, 255)
+            pixels[y * size + x] = (alpha shl 24) or rgb
+        }
+    }
+    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
 /** Brightness of the colour, dark on the left to full on the right. */

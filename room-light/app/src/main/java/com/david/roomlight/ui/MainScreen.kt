@@ -5,6 +5,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -107,7 +108,11 @@ fun MainScreen(light: LightController, colors: ColorStore) {
     fun note(text: String, action: String? = null, onAction: () -> Unit = {}) {
         snackbar.currentSnackbarData?.dismiss()
         scope.launch {
-            val r = snackbar.showSnackbar(text, actionLabel = action, duration = SnackbarDuration.Short)
+            val r = snackbar.showSnackbar(
+                text,
+                actionLabel = action,
+                duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
             if (r == SnackbarResult.ActionPerformed) onAction()
         }
     }
@@ -210,6 +215,7 @@ fun MainScreen(light: LightController, colors: ColorStore) {
             Spacer(Modifier.height(20.dp))
             val whiteMode = state.whitePreset != null
             BrightnessSlider(
+                title = if (whiteMode) "White brightness" else "Brightness",
                 level = if (whiteMode) state.whiteBrightness ?: state.brightness else state.brightness,
                 // White settings have their own brightness command on this light.
                 onLevel = { if (whiteMode) light.setWhiteBrightness(it) else light.setBrightness(it) },
@@ -336,12 +342,12 @@ private fun PowerButton(power: Boolean?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun BrightnessSlider(level: Int?, onLevel: (Int) -> Unit) {
+private fun BrightnessSlider(title: String, level: Int?, onLevel: (Int) -> Unit) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val shown = dragging ?: (level ?: 255).toFloat()
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Brightness", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             Text(
                 "${(shown / 255f * 100f).roundToInt()}%",
                 style = MaterialTheme.typography.titleMedium,
@@ -419,6 +425,8 @@ private fun SurpriseArea(color: Int?, onSurprise: () -> Unit, onSave: () -> Unit
                             onClick = onSurprise,
                             modifier = Modifier.weight(1f).height(52.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSecondaryContainer),
                         ) {
                             Icon(AppIcons.Sparkle, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
