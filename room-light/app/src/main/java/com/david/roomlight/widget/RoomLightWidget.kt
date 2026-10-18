@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.min
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
@@ -68,21 +67,18 @@ class RoomLightWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = RoomLightWidget()
 }
 
-private val EDGE = 8.dp
-private val GAP = 6.dp
-/** A widget row can hold at most ten items; more are never shown. */
-private const val MAX_CIRCLES = 10
+private val EDGE = WidgetLayout.EDGE.dp
+private val GAP = WidgetLayout.GAP.dp
 
 @Composable
 private fun Content(state: WidgetState, colors: List<WidgetColor>) {
     val context = LocalContext.current
     val size = LocalSize.current
-    // One row, centred. Circles grow with the widget's height up to a comfortable size.
-    val inner = size.height - EDGE * 2
-    val power = min(inner, 52.dp).coerceAtLeast(32.dp)
-    val circle = min(inner - 4.dp, 40.dp).coerceAtLeast(26.dp)
-    val roomForCircles = size.width - EDGE * 2 - power - GAP * 2
-    val count = ((roomForCircles + GAP) / (circle + GAP)).toInt().coerceIn(0, minOf(colors.size, MAX_CIRCLES))
+    // One row, centred: the power button, then as many circles as fit.
+    val layout = WidgetLayout.of(size.width.value, size.height.value, colors.size)
+    val power = layout.power.dp
+    val circle = layout.circle.dp
+    val shown = visibleColors(colors, layout)
 
     val openApp = actionStartActivity<MainActivity>()
     Box(
@@ -104,14 +100,14 @@ private fun Content(state: WidgetState, colors: List<WidgetColor>) {
                 diameter = power,
                 action = if (state.permitted) actionStartService(LightWidgetService.toggleIntent(context), true) else openApp,
             )
-            if (count > 0) {
+            if (shown.isNotEmpty()) {
                 Spacer(GlanceModifier.width(GAP * 2))
                 // Spread the circles evenly over the space left.
                 Row(
                     modifier = GlanceModifier.defaultWeight(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    colors.take(count).forEach { c ->
+                    shown.forEach { c ->
                         Box(modifier = GlanceModifier.defaultWeight(), contentAlignment = Alignment.Center) {
                             ColorCircle(
                                 color = c,

@@ -77,4 +77,45 @@ class WidgetColorTest {
         store.setAll(emptyList())
         assertEquals(emptyList<WidgetColor>(), widgetColors(store.swatches.value))
     }
+
+    private val fifteen = widgetColors((1..15).map { Swatch.Rgb(it * 0x010101) })
+
+    @Test
+    fun longListShowsAtMostTheMaximumInOrder() {
+        // A very wide widget would fit far more than ten circles.
+        val layout = WidgetLayout.of(width = 2000f, height = 72f, colorCount = fifteen.size)
+        assertEquals(WidgetLayout.MAX_CIRCLES, layout.count)
+        val shown = visibleColors(fifteen, layout)
+        assertEquals(fifteen.take(WidgetLayout.MAX_CIRCLES), shown)
+    }
+
+    @Test
+    fun normalWidgetShowsTheFirstColoursThatFitInOrder() {
+        val layout = WidgetLayout.of(width = 360f, height = 72f, colorCount = fifteen.size)
+        assertTrue(layout.count in 1 until WidgetLayout.MAX_CIRCLES)
+        assertEquals(fifteen.take(layout.count), visibleColors(fifteen, layout))
+    }
+
+    @Test
+    fun tinyWidgetShowsNoCirclesWithoutCrashing() {
+        for ((w, h) in listOf(0f to 0f, 40f to 40f, 80f to 40f, -10f to -10f)) {
+            val layout = WidgetLayout.of(w, h, fifteen.size)
+            assertEquals(0, layout.count)
+            assertEquals(emptyList<WidgetColor>(), visibleColors(fifteen, layout))
+        }
+    }
+
+    @Test
+    fun smallWidgetShowsFewCircles() {
+        val layout = WidgetLayout.of(width = 140f, height = 56f, colorCount = fifteen.size)
+        assertTrue(layout.count in 1..2)
+        assertEquals(fifteen.take(layout.count), visibleColors(fifteen, layout))
+    }
+
+    @Test
+    fun neverMoreCirclesThanColours() {
+        val layout = WidgetLayout.of(width = 2000f, height = 72f, colorCount = 3)
+        assertEquals(3, layout.count)
+        assertEquals(0, WidgetLayout.of(width = 2000f, height = 72f, colorCount = 0).count)
+    }
 }
