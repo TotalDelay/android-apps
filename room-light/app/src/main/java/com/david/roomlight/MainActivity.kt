@@ -24,12 +24,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.david.roomlight.data.ColorStore
 import com.david.roomlight.light.LightController
 import com.david.roomlight.ui.BluetoothOffScreen
+import com.david.roomlight.ui.MainScreen
 import com.david.roomlight.ui.MessageScreen
 import com.david.roomlight.ui.PermissionScreen
 import com.david.roomlight.ui.RoomLightTheme
-import com.david.roomlight.ui.TestScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,6 +106,6 @@ private fun Root(activity: ComponentActivity, light: LightController) {
         !bluetoothOn -> BluetoothOffScreen(onTurnOn = {
             askBluetoothOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
         })
-        else -> TestScreen(light)
+        else -> MainScreen(light, ColorStore.get(context))
     }
 }
