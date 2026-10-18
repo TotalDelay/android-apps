@@ -34,13 +34,39 @@ class LightCommand(val code: Int, val payload: ByteArray) {
  */
 fun withRememberedBrightness(cmd: LightCommand, state: LightState): List<LightCommand> {
     val follow = when (cmd.code) {
-        P.CMD_RGB -> state.brightness?.let { LightCommand.brightness(it) }
+        P.CMD_RGB -> state.brightness?.let { LightCommand.brightness(visible(it)) }
         // In white mode the slider shows the white level, or the colour level while that is unknown.
         P.CMD_WHITE_PRESET ->
-            (state.whiteBrightness ?: state.brightness)?.let { LightCommand.whiteBrightness(it) }
+            (state.whiteBrightness ?: state.brightness)?.let { LightCommand.whiteBrightness(visible(it)) }
         else -> null
     }
     return if (follow == null) listOf(cmd) else listOf(cmd, follow)
+}
+
+/** A remembered level of 0 would leave the light dark after picking a colour: use full instead. */
+private fun visible(level: Int) = if (level <= 0) 255 else level
+
+/**
+ * The light acknowledges a write as soon as it arrives, but a brightness change that
+ * reached it right after a colour or white preset (a few ms later) made the colour
+ * change not show at all. Sent on its own a moment later, the brightness works. So a
+ * brightness that comes after a colour waits until [SETTLE_MS] have passed since the
+ * colour was accepted. iLink never sends two commands closer than about 200 ms apart.
+ */
+object Pacing {
+    const val SETTLE_MS = 500L
+
+    private fun setsColour(code: Int) = code == P.CMD_RGB || code == P.CMD_WHITE_PRESET
+    private fun setsBrightness(code: Int) = code == P.CMD_BRIGHTNESS || code == P.CMD_WHITE_BRIGHTNESS
+
+    /**
+     * How many ms to wait before sending [next], when [last] was the previous command
+     * the light accepted, at time [lastAt] (same clock as [now]). 0 means send now.
+     */
+    fun waitBefore(next: LightCommand, last: LightCommand?, lastAt: Long, now: Long): Long {
+        if (last == null || !setsColour(last.code) || !setsBrightness(next.code)) return 0
+        return (lastAt + SETTLE_MS - now).coerceAtLeast(0)
+    }
 }
 
 /**
@@ -65,6 +91,9 @@ class CommandQueue {
 
     @Synchronized
     fun poll(): LightCommand? = items.removeFirstOrNull()
+
+    @Synchronized
+    fun peek(): LightCommand? = items.firstOrNull()
 
     /** Puts a command back at the front (used to retry after a lost connection) unless a newer one replaced it. */
     @Synchronized

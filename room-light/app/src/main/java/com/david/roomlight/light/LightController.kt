@@ -16,6 +16,7 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
@@ -26,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -114,6 +116,20 @@ class LightController private constructor(context: Context) {
     @Volatile private var opWait: CompletableDeferred<OpResult>? = null
 
     private class OpResult(val status: Int, val value: ByteArray? = null)
+
+    // The last command the light accepted and when (for [Pacing]), and when the last write started.
+    private var lastSent: LightCommand? = null
+    private var lastSentAt = 0L
+    private var lastWriteAt = 0L
+
+    /**
+     * Test builds only: with a file named "pretend_light" in the app's files folder, no
+     * Bluetooth is used and every write is just logged and acknowledged after 80 ms, so
+     * the exact bytes and timing can be checked on the emulator, which has no light.
+     */
+    private val pretendLight: Boolean
+        get() = (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+            java.io.File(app.filesDir, "pretend_light").exists()
 
     init {
         scope.launch { worker() }
@@ -294,9 +310,18 @@ class LightController private constructor(context: Context) {
                     return
                 }
             }
+            val head = queue.peek() ?: return
+            val wait = Pacing.waitBefore(head, lastSent, lastSentAt, SystemClock.elapsedRealtime())
+            if (wait > 0) {
+                // Short steps, so a newer colour queued meanwhile goes out at once.
+                delay(wait.coerceAtMost(50))
+                continue
+            }
             val cmd = queue.poll() ?: return
             val t = SystemClock.elapsedRealtime()
             if (execute(cmd)) {
+                lastSent = cmd
+                lastSentAt = SystemClock.elapsedRealtime()
                 val before = confirmed
                 confirmed = confirmed.applying(cmd)
                 if (confirmed.brightness != before.brightness || confirmed.whiteBrightness != before.whiteBrightness) {
@@ -338,6 +363,11 @@ class LightController private constructor(context: Context) {
         if (!hasPermissions()) return FailReason.NO_PERMISSION
         if (!a.isEnabled) return FailReason.BLUETOOTH_OFF
         val start = SystemClock.elapsedRealtime()
+        if (pretendLight) {
+            Log.d(TAG, "pretend light: not using Bluetooth")
+            ready = true
+            return connected(start)
+        }
 
         // 1. Direct connect to the known address (fast path, no scan).
         _connection.value = ConnectionState.Connecting
@@ -433,6 +463,14 @@ class LightController private constructor(context: Context) {
     }
 
     private suspend fun execute(cmd: LightCommand): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val gap = if (lastWriteAt == 0L) "first" else "+${now - lastWriteAt} ms"
+        lastWriteAt = now
+        Log.d(TAG, "write ${cmd.frame.toHex()} ($gap)")
+        if (pretendLight) {
+            delay(80)
+            return ready
+        }
         val g = gatt ?: return false
         val w = writeChar ?: return false
         val wr = runOp {
