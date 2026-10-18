@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the widget looks like in the widget picker. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_preview_background"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="8dp">
+
+    <ImageView
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/widget_preview_power"
+        android:contentDescription="@null"
+        android:padding="12dp"
+        android:src="@drawable/ic_widget_power" />
+
+    <FrameLayout android:layout_width="12dp" android:layout_height="1dp" />
+
+    <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">
+        <ImageView android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:background="@drawable/widget_preview_warm" android:contentDescription="@null" />
+    </FrameLayout>
+    <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">
+        <ImageView android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:background="@drawable/widget_preview_neutral" android:contentDescription="@null" />
+    </FrameLayout>
+    <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">
+        <ImageView android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:background="@drawable/widget_preview_cool" android:contentDescription="@null" />
+    </FrameLayout>
+    <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">
+        <ImageView android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:background="@drawable/widget_preview_red" android:contentDescription="@null" />
+    </FrameLayout>
+</LinearLayout>
