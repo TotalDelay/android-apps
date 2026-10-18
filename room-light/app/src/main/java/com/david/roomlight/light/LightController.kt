@@ -42,6 +42,8 @@ import com.david.roomlight.light.LightProtocol as P
  * - One instance per app process: [LightController.get].
  * - Every command goes through one serial queue (Bluetooth LE allows one operation
  *   at a time). A newer value of the same command replaces an older queued one.
+ * - After the light accepts a colour or white preset, [AutoPress] presses the
+ *   brightness slider for the user (the light jumps to full on those).
  * - Connects on demand: the first queued command connects (direct by address,
  *   falling back to a scan). After [IDLE_MS] with nothing sent it disconnects.
  * - Never pairs/bonds and never touches audio profiles, except a read-only look at
@@ -61,7 +63,7 @@ class LightController private constructor(context: Context) {
         private const val PREFS = "light"
         private const val KEY_ADDRESS = "address"
         private const val KEY_NAME = "name"
-        // The last brightness levels the light took, sent again after every colour / white preset.
+        // The last brightness levels the light took (the widget's slider level when the app is closed).
         private const val KEY_BRIGHTNESS = "brightness"
         private const val KEY_WHITE_BRIGHTNESS = "white_brightness"
 
@@ -117,10 +119,20 @@ class LightController private constructor(context: Context) {
 
     private class OpResult(val status: Int, val value: ByteArray? = null)
 
-    // The last command the light accepted and when (for [Pacing]), and when the last write started.
-    private var lastSent: LightCommand? = null
-    private var lastSentAt = 0L
+    // When the last write started (for the log).
     private var lastWriteAt = 0L
+
+    /** Commands someone waits on (see [queueAndTrack]): completed true once the light acknowledged them. */
+    private val tracked = HashMap<LightCommand, CompletableDeferred<Boolean>>()
+
+    /** Presses the brightness slider after each colour, through the same queue as the slider. */
+    private val autoPress = AutoPress(
+        scope = scope,
+        state = { _light.value },
+        write = ::queueAndTrack,
+        onIdle = { wake.trySend(Unit) },
+        log = { Log.d(TAG, it) },
+    )
 
     /**
      * Test builds only: with a file named "pretend_light" in the app's files folder, no
@@ -170,21 +182,34 @@ class LightController private constructor(context: Context) {
     fun selectMode(mode: Int) = send(LightCommand.selectMode(mode))
 
     /**
-     * Queues any command. Replaces an older queued command with the same code.
-     * A colour or white preset is followed by the remembered brightness for that mode
-     * (see [withRememberedBrightness]), because the light jumps to full on those.
+     * Queues any command; the brightness slider comes here too. Replaces an older queued
+     * command with the same code. Stops a pending automatic brightness press.
      */
     fun send(cmd: LightCommand) {
+        autoPress.userSent(cmd)
         enqueue(cmd)
         wake.trySend(Unit)
     }
 
+    /** What [AutoPress] uses: the same queue and worker as [send], plus a signal once the light took it. */
+    private fun queueAndTrack(cmd: LightCommand): CompletableDeferred<Boolean> {
+        val done = CompletableDeferred<Boolean>()
+        synchronized(tracked) { tracked[cmd] = done }
+        enqueue(cmd)
+        wake.trySend(Unit)
+        return done
+    }
+
     private fun enqueue(cmd: LightCommand) {
-        val group = withRememberedBrightness(cmd, _light.value)
         // Show the change at once; it is rolled back if the light can't be reached.
-        group.forEach { c -> _light.update { it.applying(c) } }
-        queue.add(*group.toTypedArray())
-        Log.d(TAG, "queued ${group.joinToString(", ")}")
+        _light.update { it.applying(cmd) }
+        queue.add(cmd).forEach { finished(it, false) }
+        Log.d(TAG, "queued $cmd")
+    }
+
+    /** Tells whoever waits on [cmd] whether the light took it (false: replaced, dropped or failed). */
+    private fun finished(cmd: LightCommand, ok: Boolean) {
+        synchronized(tracked) { tracked.remove(cmd) }?.complete(ok)
     }
 
     /** Saves the brightness levels the light now has, for the next start (app or widget). */
@@ -203,7 +228,10 @@ class LightController private constructor(context: Context) {
     suspend fun sendAndWait(vararg cmds: LightCommand): Boolean {
         val done = CompletableDeferred<Boolean>()
         synchronized(waiters) {
-            for (cmd in cmds) enqueue(cmd)
+            for (cmd in cmds) {
+                autoPress.userSent(cmd)
+                enqueue(cmd)
+            }
             waiters.add(done)
         }
         wake.trySend(Unit)
@@ -216,10 +244,13 @@ class LightController private constructor(context: Context) {
         wake.trySend(Unit)
     }
 
-    /** Answers [sendAndWait] callers once the queue is empty, then honours [disconnectWhenIdle]. */
+    /**
+     * Answers [sendAndWait] callers once the queue is empty and no brightness press is
+     * still to come, then honours [disconnectWhenIdle].
+     */
     private fun settle() {
         synchronized(waiters) {
-            if (!queue.isEmpty()) return
+            if (!queue.isEmpty() || autoPress.busy) return
             val ok = _connection.value !is ConnectionState.Failed
             waiters.forEach { it.complete(ok) }
             waiters.clear()
@@ -310,24 +341,18 @@ class LightController private constructor(context: Context) {
                     return
                 }
             }
-            val head = queue.peek() ?: return
-            val wait = Pacing.waitBefore(head, lastSent, lastSentAt, SystemClock.elapsedRealtime())
-            if (wait > 0) {
-                // Short steps, so a newer colour queued meanwhile goes out at once.
-                delay(wait.coerceAtMost(50))
-                continue
-            }
             val cmd = queue.poll() ?: return
             val t = SystemClock.elapsedRealtime()
             if (execute(cmd)) {
-                lastSent = cmd
-                lastSentAt = SystemClock.elapsedRealtime()
                 val before = confirmed
                 confirmed = confirmed.applying(cmd)
                 if (confirmed.brightness != before.brightness || confirmed.whiteBrightness != before.whiteBrightness) {
                     saveLevels(confirmed)
                 }
-                Log.d(TAG, "sent $cmd in ${SystemClock.elapsedRealtime() - t} ms")
+                val at = SystemClock.elapsedRealtime()
+                Log.d(TAG, "acknowledged $cmd at t=$at ms, ${at - t} ms after its write")
+                finished(cmd, true)
+                autoPress.acknowledged(cmd)
                 continue
             }
             Log.w(TAG, "sending $cmd failed")
@@ -335,8 +360,9 @@ class LightController private constructor(context: Context) {
             if (retried !== cmd) {
                 // Link dropped or the light was busy: reconnect and try this one again once.
                 retried = cmd
-                queue.pushFront(cmd)
+                if (!queue.pushFront(cmd)) finished(cmd, false)
             } else {
+                finished(cmd, false)
                 dropQueued()
                 _connection.value = ConnectionState.Failed(FailReason.ERROR)
                 return
@@ -348,6 +374,8 @@ class LightController private constructor(context: Context) {
     private fun dropQueued() {
         queue.clear()
         _light.value = confirmed
+        val waiting = synchronized(tracked) { tracked.values.toList().also { tracked.clear() } }
+        waiting.forEach { it.complete(false) }
     }
 
     private fun goIdle(why: String) {
@@ -464,9 +492,9 @@ class LightController private constructor(context: Context) {
 
     private suspend fun execute(cmd: LightCommand): Boolean {
         val now = SystemClock.elapsedRealtime()
-        val gap = if (lastWriteAt == 0L) "first" else "+${now - lastWriteAt} ms"
+        val gap = if (lastWriteAt == 0L) "first" else "+${now - lastWriteAt} ms since last write"
         lastWriteAt = now
-        Log.d(TAG, "write ${cmd.frame.toHex()} ($gap)")
+        Log.d(TAG, "write ${cmd.frame.toHex()} [$cmd] at t=$now ms ($gap)")
         if (pretendLight) {
             delay(80)
             return ready
