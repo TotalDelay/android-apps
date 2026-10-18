@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">Room Light</string>
+    <string name="widget_name">Room Light</string>
+    <string name="widget_description">Turn the light on or off and pick a colour</string>
+    <string name="widget_channel">Widget taps</string>
+    <string name="widget_sending">Talking to the light</string>
 </resources>

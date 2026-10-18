@@ -90,6 +90,10 @@ class LightController private constructor(context: Context) {
     private val queue = CommandQueue()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
+    // Callers of sendAndWait() waiting for the queue to empty. Declared before init: the worker uses it.
+    private val waiters = ArrayList<CompletableDeferred<Boolean>>()
+    @Volatile private var releaseRequested = false
+
     // Connection session. Only the worker coroutine opens/closes it; the callback
     // only completes the waits below and flags a lost link.
     @Volatile private var gatt: BluetoothGatt? = null
@@ -148,6 +152,44 @@ class LightController private constructor(context: Context) {
         wake.trySend(Unit)
     }
 
+    /**
+     * Queues [cmds] and suspends until they have been sent. True when the light took
+     * them, false when it could not be reached (see [connection] for why).
+     * Used by the home screen widget, which has no screen to watch.
+     */
+    suspend fun sendAndWait(vararg cmds: LightCommand): Boolean {
+        val done = CompletableDeferred<Boolean>()
+        synchronized(waiters) {
+            for (cmd in cmds) {
+                _light.update { it.applying(cmd) }
+                queue.add(cmd)
+            }
+            waiters.add(done)
+        }
+        wake.trySend(Unit)
+        return done.await()
+    }
+
+    /** Disconnects as soon as nothing is left to send, instead of after [IDLE_MS]. */
+    fun disconnectWhenIdle() {
+        releaseRequested = true
+        wake.trySend(Unit)
+    }
+
+    /** Answers [sendAndWait] callers once the queue is empty, then honours [disconnectWhenIdle]. */
+    private fun settle() {
+        synchronized(waiters) {
+            if (!queue.isEmpty()) return
+            val ok = _connection.value !is ConnectionState.Failed
+            waiters.forEach { it.complete(ok) }
+            waiters.clear()
+        }
+        if (releaseRequested && queue.isEmpty()) {
+            releaseRequested = false
+            if (gatt != null) goIdle("asked to disconnect")
+        }
+    }
+
     fun hasPermissions(): Boolean =
         app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED &&
             app.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
@@ -195,10 +237,12 @@ class LightController private constructor(context: Context) {
             }
             if (!woke) {
                 if (queue.isEmpty()) goIdle("nothing sent for ${IDLE_MS / 1000} s")
+                settle()
                 continue
             }
             if (!ready && gatt != null && queue.isEmpty()) {
                 goIdle("connection lost")
+                settle()
                 continue
             }
             try {
@@ -211,6 +255,7 @@ class LightController private constructor(context: Context) {
             }
             // A send failed and nothing is left to retry: don't keep showing "Connected".
             if (!ready && _connection.value is ConnectionState.Connected) goIdle("link closed")
+            settle()
         }
     }
 
