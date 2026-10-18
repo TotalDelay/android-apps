@@ -41,6 +41,7 @@ import androidx.glance.semantics.semantics
 import androidx.glance.unit.ColorProvider
 import com.david.roomlight.MainActivity
 import com.david.roomlight.R
+import com.david.roomlight.data.ColorStore
 
 /**
  * Home screen widget: an on/off button and a row of colour circles (as many as fit).
@@ -53,10 +54,12 @@ class RoomLightWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         WidgetStatus.refreshPermission(context)
-        val colors = WidgetColors.source.colors(context)
+        val store = ColorStore.get(context)
         provideContent {
             val state by WidgetStatus.state(context).collectAsState()
-            GlanceTheme { Content(state, colors) }
+            // Read inside the content so a running widget redraws as soon as the list changes.
+            val swatches by store.swatches.collectAsState()
+            GlanceTheme { Content(state, widgetColors(swatches)) }
         }
     }
 }
@@ -67,6 +70,8 @@ class RoomLightWidgetReceiver : GlanceAppWidgetReceiver() {
 
 private val EDGE = 8.dp
 private val GAP = 6.dp
+/** A widget row can hold at most ten items; more are never shown. */
+private const val MAX_CIRCLES = 10
 
 @Composable
 private fun Content(state: WidgetState, colors: List<WidgetColor>) {
@@ -77,7 +82,7 @@ private fun Content(state: WidgetState, colors: List<WidgetColor>) {
     val power = min(inner, 52.dp).coerceAtLeast(32.dp)
     val circle = min(inner - 4.dp, 40.dp).coerceAtLeast(26.dp)
     val roomForCircles = size.width - EDGE * 2 - power - GAP * 2
-    val count = ((roomForCircles + GAP) / (circle + GAP)).toInt().coerceIn(0, colors.size)
+    val count = ((roomForCircles + GAP) / (circle + GAP)).toInt().coerceIn(0, minOf(colors.size, MAX_CIRCLES))
 
     val openApp = actionStartActivity<MainActivity>()
     Box(

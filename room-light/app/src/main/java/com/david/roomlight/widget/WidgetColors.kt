@@ -1,7 +1,8 @@
 package com.david.roomlight.widget
 
-import android.content.Context
+import com.david.roomlight.data.Swatch
 import com.david.roomlight.light.LightCommand
+import com.david.roomlight.ui.label
 
 /** One colour circle on the widget. */
 data class WidgetColor(
@@ -24,32 +25,14 @@ data class WidgetColor(
     )
 }
 
-/** Where the widget gets its colours from, in the order they are shown. */
-fun interface WidgetColorSource {
-    fun colors(context: Context): List<WidgetColor>
+/**
+ * The widget's circles come from the app's saved colour list (ColorStore), in the
+ * same order as the grid. A white looks like it does in the app and sends the same
+ * white preset; a colour sends the same RGB value the app sends.
+ */
+fun Swatch.toWidgetColor(): WidgetColor = when (this) {
+    is Swatch.Rgb -> WidgetColor(label(), rgb, WidgetColor.Kind.RGB, rgb)
+    is Swatch.White -> WidgetColor(label(), tone.displayRgb, WidgetColor.Kind.WHITE_PRESET, tone.preset)
 }
 
-/** The colours the app ships with. */
-object DefaultWidgetColors : WidgetColorSource {
-    private val list = listOf(
-        // White presets: 1 = warm, 2 = neutral, 3 = cool is a guess, not yet checked on the light.
-        WidgetColor("Warm white", 0xFFD9A8, WidgetColor.Kind.WHITE_PRESET, 1),
-        WidgetColor("Neutral white", 0xFFF4E4, WidgetColor.Kind.WHITE_PRESET, 2),
-        WidgetColor("Cool white", 0xE4EEFF, WidgetColor.Kind.WHITE_PRESET, 3),
-        WidgetColor("Red", 0xFF0000, WidgetColor.Kind.RGB, 0xFF0000),
-        WidgetColor("Yellow", 0xFFFF00, WidgetColor.Kind.RGB, 0xFFFF00),
-        WidgetColor("Green", 0x00FF00, WidgetColor.Kind.RGB, 0x00FF00),
-        WidgetColor("Light blue", 0x00FFFF, WidgetColor.Kind.RGB, 0x00FFFF),
-        WidgetColor("Blue", 0x0000FF, WidgetColor.Kind.RGB, 0x0000FF),
-        WidgetColor("Purple", 0xFF00FF, WidgetColor.Kind.RGB, 0xFF00FF),
-    )
-
-    override fun colors(context: Context): List<WidgetColor> = list
-}
-
-object WidgetColors {
-    // TODO: once the saved colour list (ColorStore) is merged, read it here instead of the
-    //  defaults, and refresh the widget (RoomLightWidget().updateAll(context)) when it changes.
-    //  This is the only place the widget gets its colours from.
-    val source: WidgetColorSource = DefaultWidgetColors
-}
+fun widgetColors(swatches: List<Swatch>): List<WidgetColor> = swatches.map { it.toWidgetColor() }
