@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room light</title>
+<style>
+  html { color-scheme: dark; }
+  html, body { height: 100%; }
+  body { box-sizing: border-box; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
+  .top { display: flex; align-items: center; gap: 10px; }
+  .bulb { width: 26px; height: 26px; border-radius: 50%; flex: none; background: var(--muted);
+          box-shadow: 0 0 0 1px var(--muted) inset; transition: background .2s, box-shadow .2s; }
+  .bulb.lit { box-shadow: 0 0 14px 2px var(--glow, var(--accent)); }
+  .title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .title b { color: var(--bright); font-weight: 600; font-size: 14px; }
+  .title span { font-size: 11px; color: var(--fg-light); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .power { min-width: 64px; }
+  .power.on { background: var(--accent); border-color: var(--accent); color: var(--bg-darker); }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row .lbl { flex: none; width: 34px; }
+  .pct { font-size: 11px; color: var(--fg-light); width: 34px; text-align: right; flex: none; }
+  input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); height: 18px; margin: 0; }
+  .swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+  .sw { aspect-ratio: 1; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer;
+        background-clip: content-box; box-shadow: 0 0 0 1px rgba(255,255,255,.08) inset; max-width: 34px; justify-self: center; width: 100%; }
+  .sw:hover { border-color: var(--fg-dark); }
+  .sw.current { border-color: var(--bright); }
+  .whites { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .whites .btn.current { border-color: var(--fg); color: var(--bright); }
+  .err { color: var(--red); font-size: 12px; flex: 1; }
+  .errrow { display: flex; align-items: center; gap: 8px; }
+  .btn.small { font-size: 11px; padding: 2px 8px; flex: none; }
+  .dim { opacity: .5; }
+  .hint { font-size: 12px; color: var(--fg-light); }
+  .muted { font-size: 11px; color: var(--fg-dark); }
+  .phones { display: flex; flex-direction: column; gap: 4px; }
+  .phones .btn { text-align: left; display: flex; justify-content: space-between; gap: 8px; }
+  .phones .btn.sel { border-color: var(--accent); color: var(--bright); }
+  input[type=text] { font: inherit; font-size: 13px; color: var(--bright); background: var(--bg-light); border: 1px solid var(--muted);
+                     padding: 5px 8px; outline: none; width: 100%; box-sizing: border-box; }
+  input[type=text]:focus { border-color: var(--fg-dark); }
+  #code { font-family: var(--mono); letter-spacing: .25em; text-transform: uppercase; font-size: 15px; }
+  .actions { display: flex; gap: 6px; }
+  .actions #code { flex: 1; min-width: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="bulb" id="bulb"></div>
+    <div class="title"><b>Room light</b><span id="meta">…</span></div>
+    <button class="btn power" id="power" hidden>Off</button>
+  </div>
+  <div class="errrow" id="errrow" hidden><span class="err" id="err"></span><button class="btn small" id="redo" hidden>Set up again</button></div>
+
+  <!-- normal step -->
+  <section id="controls" hidden>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="row"><span class="lbl">Light</span><input type="range" id="bright" min="1" max="255" step="1"><span class="pct" id="pct"></span></div>
+      <div class="swatches" id="swatches"></div>
+      <div class="whites" id="whites"></div>
+    </div>
+  </section>
+
+  <!-- setup step -->
+  <section id="setup" hidden>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="hint">Open Room Light on your phone, turn on PC control, then pick the phone and type the code it shows. Once only.</div>
+      <div class="phones" id="phones"></div>
+      <input type="text" id="address" placeholder="Or type its Tailscale address" autocomplete="off" spellcheck="false">
+      <div class="actions"><input type="text" id="code" placeholder="Code" maxlength="12" autocomplete="off" spellcheck="false"><button class="btn primary" id="connect">Connect</button></div>
+    </div>
+  </section>
+
+<script type="module">
+import { call, onShow, shown } from "/ui/block-page.js";
+
+const $ = (id) => document.getElementById(id);
+let status = null;        // { ok, configured, error, state, phone }
+let favorites = null;     // { colors: [{name, hex}], whites: [{name, id}] }
+let commandError = "";
+let dragging = false;
+let chosen = null;        // { address, name } in setup
+let redo = false;         // "Set up again" pressed
+const pct = (v) => Math.round((v || 0) * 100 / 255) + "%";
+
+function render() {
+  const s = status || {};
+  const st = s.state || {};
+  const setup = s.configured === false || redo;
+  const reach = !!s.ok;
+  $("setup").hidden = !setup;
+  $("controls").hidden = setup || !status;
+  $("power").hidden = setup || !status;
+  $("controls").classList.toggle("dim", !reach);
+
+  const on = st.on === true;
+  $("power").textContent = on ? "On" : "Off";
+  $("power").classList.toggle("on", on && reach);
+  const bulb = $("bulb");
+  const glow = st.mode === "color" && st.color ? st.color : "#ffd9a0";
+  bulb.style.setProperty("--glow", glow);
+  bulb.style.background = on && reach ? glow : "";
+  bulb.classList.toggle("lit", on && reach);
+
+  $("meta").textContent = !status ? "…" : setup ? "Not set up yet"
+    : !reach ? "Not reachable" : on ? `On · ${pct(st.brightness)}` : st.on === false ? "Off" : "…";
+  const err = commandError || (s.configured ? s.error : "") || "";
+  $("err").textContent = err;
+  $("errrow").hidden = !err;
+  $("redo").hidden = !(s.configured && s.error && !redo);
+
+  if (!dragging && typeof st.brightness === "number") { $("bright").value = st.brightness; $("pct").textContent = pct(st.brightness); }
+
+  const cur = st.mode === "color" ? String(st.color || "").toUpperCase() : "";
+  for (const b of $("swatches").children) b.classList.toggle("current", b.dataset.hex.toUpperCase() === cur);
+  for (const b of $("whites").children) b.classList.toggle("current", false);
+}
+
+function renderFavorites() {
+  const box = $("swatches");
+  box.textContent = "";
+  for (const c of (favorites?.colors || []).slice(0, 8)) {
+    const b = document.createElement("button");
+    b.className = "sw";
+    b.title = c.name || c.hex;
+    b.dataset.hex = c.hex;
+    b.style.backgroundColor = c.hex;
+    b.onclick = () => send({ do: "color", hex: c.hex });
+    box.append(b);
+  }
+  const wb = $("whites");
+  wb.textContent = "";
+  const whites = favorites?.whites?.length ? favorites.whites : [{ id: "warm", name: "Warm white" }, { id: "cool", name: "Cool white" }];
+  for (const w of whites) {
+    const b = document.createElement("button");
+    b.className = "btn";
+    b.textContent = w.name;
+    b.onclick = () => send({ do: "white", id: w.id });
+    wb.append(b);
+  }
+  render();
+}
+
+function take(r) {
+  if (r && (r.configured !== undefined || r.helperDown)) status = { ...r, state: r.state ?? status?.state ?? null };
+}
+
+async function send(cmd) {
+  commandError = "";
+  try {
+    const r = await call(cmd);
+    if (r && r.ok === false) commandError = r.error || "Something went wrong";
+    take(r);
+  } catch (e) { commandError = String(e.message || e); }
+  render();
+}
+
+async function loadFavorites() {
+  try { const r = await call({ do: "favorites", fresh: true }); if (r?.ok && r.favorites) { favorites = r.favorites; renderFavorites(); } } catch {}
+}
+
+async function refresh() {
+  try { take(await call({ do: "state" })); } catch (e) { status = { ok: false, configured: status?.configured ?? true, error: String(e.message || e) }; }
+  render();
+  if (status?.configured === false || redo) loadSetup();
+  else if (!favorites) loadFavorites();
+}
+
+// ---- setup ----
+async function loadSetup() {
+  if ($("phones").dataset.loaded) return;
+  let r;
+  try { r = await call({ do: "setup-info" }); } catch { return; }
+  $("phones").dataset.loaded = "1";
+  const box = $("phones");
+  box.textContent = "";
+  const phones = r?.phones || [];
+  if (!phones.length) {
+    const d = document.createElement("div");
+    d.className = "muted";
+    d.textContent = r?.tailscaleError || "No phone found on Tailscale. Type its address below.";
+    box.append(d);
+  }
+  if (phones.length === 1 && !chosen) chosen = phones[0];
+  for (const p of phones) {
+    const b = document.createElement("button");
+    b.className = "btn" + (chosen?.address === p.address ? " sel" : "");
+    b.innerHTML = "<span></span><span class='muted'></span>";
+    b.children[0].textContent = p.name;
+    b.children[1].textContent = p.address + (p.online ? "" : " · offline");
+    b.onclick = () => { chosen = p; $("address").value = ""; for (const x of box.querySelectorAll(".btn")) x.classList.toggle("sel", x === b); };
+    box.append(b);
+  }
+}
+
+$("connect").onclick = async () => {
+  const typed = $("address").value.trim();
+  const address = typed || chosen?.address || "";
+  const code = $("code").value.trim();
+  commandError = !address ? "Pick your phone or type its Tailscale address" : !code ? "Type the code shown in the Room Light app" : "";
+  if (commandError) return render();
+  $("connect").disabled = true;
+  $("connect").textContent = "Checking…";
+  try {
+    const r = await call({ do: "setup", address, code, name: typed ? "" : chosen?.name || "" });
+    if (r?.ok) { $("code").value = ""; redo = false; take(r); loadFavorites(); } else commandError = r?.error || "Could not connect";
+  } catch (e) { commandError = String(e.message || e); }
+  $("connect").disabled = false;
+  $("connect").textContent = "Connect";
+  render();
+};
+$("redo").onclick = () => { redo = true; commandError = ""; render(); loadSetup(); };
+$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") $("connect").click(); });
+
+// ---- controls ----
+$("power").onclick = () => send({ do: "power", on: !(status?.state?.on === true) });
+let sendTimer = null;
+const range = $("bright");
+range.addEventListener("input", () => {
+  dragging = true;
+  $("pct").textContent = pct(Number(range.value));
+  if (!sendTimer) sendTimer = setTimeout(() => { sendTimer = null; send({ do: "brightness", level: Number(range.value) }); }, 150);
+});
+range.addEventListener("change", () => {
+  dragging = false;
+  clearTimeout(sendTimer); sendTimer = null;
+  send({ do: "brightness", level: Number(range.value) });
+});
+
+onShow((data) => { if (data) { status = { ...data }; render(); if (data.configured && !favorites) loadFavorites(); } });
+shown().then((d) => { if (d && !status) { status = d; render(); } }).catch(() => {});
+renderFavorites();
+refresh();
+setInterval(refresh, 10000);   // also keeps the block watching the light
+</script>
+</body>
+</html>
