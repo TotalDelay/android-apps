@@ -13,6 +13,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
+    <!-- Control from the PC: a small server reached over Tailscale, kept running in the
+         background and started again after a restart if it was on. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
     <application
@@ -47,6 +54,19 @@
             android:name=".widget.LightWidgetService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|shortService" />
+        <!-- Control from the PC (see remote/PcControlService.kt). -->
+        <service
+            android:name=".remote.PcControlService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|shortService" />
+        <receiver
+            android:name=".remote.PcControlBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

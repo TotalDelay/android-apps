@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,6 +73,7 @@ import com.david.roomlight.light.ConnectionState
 import com.david.roomlight.light.FailReason
 import com.david.roomlight.light.LightController
 import com.david.roomlight.light.LightState
+import com.david.roomlight.remote.PcControlSettings
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -95,6 +97,7 @@ fun MainScreen(light: LightController, colors: ColorStore) {
     val swatches by colors.swatches.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val surprisePicker = remember { SurprisePicker() }
     var surprise by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -262,6 +265,11 @@ fun MainScreen(light: LightController, colors: ColorStore) {
                     modifier = Modifier.padding(4.dp),
                 )
             }
+
+            Spacer(Modifier.height(24.dp))
+            PcControlCard(onNewCode = { old ->
+                note("New code made. Pair your PC again.", "Undo") { PcControlSettings.get(context).setCode(old) }
+            })
         }
     }
 
