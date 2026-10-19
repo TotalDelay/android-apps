@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "admin.roomlight",
+  "name": "Room Light",
+  "version": "0.1.0",
+  "author": "admin",
+  "license": "MIT",
+  "description": "Light bulb for the Bluetooth room light, through the Room Light app on the phone. Click for on/off, brightness and colours.",
+  "keywords": ["light", "lamp", "room", "bluetooth", "phone"],
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Room Light",
+    "description": "Room light on/off, brightness and colours",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
