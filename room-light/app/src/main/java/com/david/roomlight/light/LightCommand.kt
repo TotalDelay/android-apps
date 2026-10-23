@@ -2,14 +2,36 @@ package com.david.roomlight.light
 
 import com.david.roomlight.light.LightProtocol as P
 
-/** One command for the light. Commands with the same [code] replace each other in the queue. */
-class LightCommand(val code: Int, val payload: ByteArray) {
-    val frame: ByteArray get() = P.frame(code, payload)
+/**
+ * One command for the light. Commands with the same [code] replace each other in the queue.
+ * [exact] (test-only raw commands from the PC) is written as it is instead of a built frame.
+ */
+class LightCommand(val code: Int, val payload: ByteArray, private val exact: ByteArray? = null) {
+    val frame: ByteArray get() = exact?.copyOf() ?: P.frame(code, payload)
 
-    override fun toString(): String = "%04X %s".format(code, payload.toHex())
+    override fun toString(): String =
+        if (exact != null) "raw ${exact.toHex()}" else "%04X %s".format(code, payload.toHex())
 
     companion object {
         private fun clamp(v: Int) = v.coerceIn(0, 255)
+
+        /**
+         * Test-only: [bytes] is either "CMD_HI CMD_LO payload..." (framed here) or a whole
+         * frame starting 55 AA (sent exactly as given, even with a wrong length or checksum).
+         * Null when it is too short to be either.
+         */
+        fun raw(bytes: ByteArray): LightCommand? {
+            fun u(i: Int) = bytes[i].toInt() and 0xFF
+            if (bytes.size < 2) return null
+            val header = u(0) == 0x55 && u(1) == 0xAA
+            return when {
+                header && bytes.size >= 6 ->
+                    LightCommand((u(3) shl 8) or u(4), bytes.copyOfRange(5, bytes.size - 1), bytes.copyOf())
+                header -> null
+                bytes.size - 2 > 0xFF -> null
+                else -> LightCommand((u(0) shl 8) or u(1), bytes.copyOfRange(2, bytes.size))
+            }
+        }
 
         fun power(on: Boolean) = LightCommand(P.CMD_POWER, byteArrayOf(if (on) 1 else 0))
         fun brightness(level: Int) = LightCommand(P.CMD_BRIGHTNESS, byteArrayOf(clamp(level).toByte()))

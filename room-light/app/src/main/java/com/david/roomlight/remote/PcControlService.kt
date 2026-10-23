@@ -18,11 +18,13 @@ import com.david.roomlight.data.ColorStore
 import com.david.roomlight.data.Swatch
 import com.david.roomlight.data.WhiteTone
 import com.david.roomlight.light.ConnectionState
+import com.david.roomlight.light.LightCommand
 import com.david.roomlight.light.LightController
 import com.david.roomlight.light.LightState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -237,6 +239,14 @@ private class ControllerPort(private val light: LightController, private val col
         ensureOn()
         light.setWhitePreset(tone.preset)
     }
+
+    // Test-only. Runs on a server worker thread, so waiting here is fine.
+    override fun raw(cmd: LightCommand): RawReply? =
+        runBlocking { light.sendRaw(cmd) }?.let { RawReply(it.sent, it.reply) }
+
+    override var autoPressOn: Boolean
+        get() = light.autoPressOn
+        set(value) { light.autoPressOn = value }
 }
 
 /** Starts PC control again after the phone restarts or the app is updated, if it was on. */

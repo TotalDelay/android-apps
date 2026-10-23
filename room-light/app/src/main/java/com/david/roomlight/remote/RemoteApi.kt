@@ -3,7 +3,10 @@ package com.david.roomlight.remote
 import com.david.roomlight.data.Swatch
 import com.david.roomlight.data.WhiteTone
 import com.david.roomlight.light.ConnectionState
+import com.david.roomlight.light.LightCommand
+import com.david.roomlight.light.LightProtocol
 import com.david.roomlight.light.LightState
+import com.david.roomlight.light.toHex
 import com.david.roomlight.ui.label
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,7 +26,19 @@ interface LightPort {
     fun color(rgb: Int)
     /** Switches the light on first, like tapping a white in the app. */
     fun white(tone: WhiteTone)
+
+    /**
+     * Test-only ("/debug/raw"): writes [cmd] through the normal queue without any
+     * brightness press, then reads the light's reply. Null when the light was not reached.
+     */
+    fun raw(cmd: LightCommand): RawReply?
+
+    /** Test-only ("/debug/autopress"): whether colours are followed by brightness presses. */
+    var autoPressOn: Boolean
 }
+
+/** The frame written to the light and what its reply characteristic held afterwards (often empty). */
+class RawReply(val sent: ByteArray, val reply: ByteArray)
 
 /**
  * The PC control contract (JSON over HTTP, port 8765). Every request needs
@@ -41,6 +56,35 @@ class RemoteApi(private val light: LightPort, private val code: () -> String?) {
         val WHITES = linkedMapOf("warm" to WhiteTone.WARM, "cool" to WhiteTone.COOL)
 
         private val HEX = Regex("^#?([0-9A-Fa-f]{6})$")
+
+        /** Hex bytes for "/debug/raw"; spaces, colons and dashes between bytes are ignored. Null if not hex. */
+        fun bytesOf(text: String): ByteArray? {
+            val clean = text.replace(Regex("[\\s:-]"), "").removePrefix("0x").removePrefix("0X")
+            if (clean.isEmpty() || clean.length % 2 != 0 || !clean.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) return null
+            return ByteArray(clean.length / 2) { clean.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+        }
+
+        /** The answer to "/debug/raw": both frames as hex, plus what the reply means when it is a status. */
+        fun rawJson(r: RawReply): JSONObject {
+            val json = JSONObject().put("sent", r.sent.toHex()).put("reply", r.reply.toHex())
+            val parsed = LightProtocol.parse(r.reply)
+            if (parsed == null) {
+                json.put("parsed", JSONObject.NULL)
+                return json
+            }
+            json.put("parsed", JSONObject()
+                .put("cmd", "%04X".format(parsed.command))
+                .put("isReply", parsed.isReply)
+                .put("payload", parsed.payload.toHex()))
+            if (parsed.command == LightProtocol.CMD_GET_LED_STATUS && parsed.payload.size >= 7) {
+                fun b(i: Int) = parsed.byte(i)!!
+                json.put("status", JSONObject()
+                    .put("on", b(6) != 0)
+                    .put("brightness", b(5))
+                    .put("rgb", "#%02X%02X%02X".format(b(1), b(2), b(3))))
+            }
+            return json
+        }
 
         fun linkName(c: ConnectionState): String = when (c) {
             ConnectionState.Idle -> "resting"
@@ -95,6 +139,12 @@ class RemoteApi(private val light: LightPort, private val code: () -> String?) {
             "/state" -> if (get) ok(state()) else notAllowed()
             "/favorites" -> if (get) ok(favoritesJson(light.swatches())) else notAllowed()
             "/power", "/brightness", "/color", "/white" -> if (post) command(req) else notAllowed()
+            "/debug/raw" -> if (post) debugRaw(req) else notAllowed()
+            "/debug/autopress" -> when {
+                get -> ok(JSONObject().put("on", light.autoPressOn))
+                post -> debugAutoPress(req)
+                else -> notAllowed()
+            }
             else -> error(404, "unknown path ${req.path}")
         }
     }
@@ -127,6 +177,28 @@ class RemoteApi(private val light: LightPort, private val code: () -> String?) {
             }
         }
         return ok(state())
+    }
+
+    private fun bodyOf(req: HttpRequest): JSONObject? = try {
+        JSONObject(req.body.ifBlank { "{}" })
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Test-only: one command (or whole frame) straight to the light; answers with its reply. */
+    private fun debugRaw(req: HttpRequest): HttpResponse {
+        val body = bodyOf(req) ?: return error(400, "body must be a JSON object")
+        val cmd = (body.opt("hex") as? String)?.let { bytesOf(it) }?.let { LightCommand.raw(it) }
+            ?: return error(400, "\"hex\" must be command and payload bytes (08 02 FF 00 00) or a whole frame (55 AA ...)")
+        val result = light.raw(cmd) ?: return error(503, "the light could not be reached")
+        return ok(rawJson(result))
+    }
+
+    private fun debugAutoPress(req: HttpRequest): HttpResponse {
+        val body = bodyOf(req) ?: return error(400, "body must be a JSON object")
+        val on = body.opt("on") as? Boolean ?: return error(400, "\"on\" must be true or false")
+        light.autoPressOn = on
+        return ok(JSONObject().put("on", light.autoPressOn))
     }
 
     /** A JSON number that is a whole number (5 or 5.0), else null. */
