@@ -5,10 +5,13 @@ import com.david.roomlight.data.Swatch
 import com.david.roomlight.data.WhiteTone
 import com.david.roomlight.light.ConnectionState
 import com.david.roomlight.light.FailReason
+import com.david.roomlight.light.LightCommand
+import com.david.roomlight.light.LightProtocol
 import com.david.roomlight.light.LightState
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -30,6 +33,14 @@ class RemoteApiTest {
         override fun brightness(level: Int) { calls += "brightness $level"; s = s.copy(brightness = level) }
         override fun color(rgb: Int) { calls += "color %06X".format(rgb); s = s.copy(power = true, color = rgb, whitePreset = null) }
         override fun white(tone: WhiteTone) { calls += "white ${tone.key}"; s = s.copy(power = true, whitePreset = tone.preset) }
+        var reachable = true
+        var nextReply = ByteArray(0)
+        val raws = ArrayList<LightCommand>()
+        override fun raw(cmd: LightCommand): RawReply? {
+            raws += cmd
+            return if (reachable) RawReply(cmd.frame, nextReply) else null
+        }
+        override var autoPressOn = true
     }
 
     private val light = FakeLight()
@@ -256,5 +267,90 @@ class RemoteApiTest {
         assertEquals(405, req("GET", "/power").status)
         assertEquals(405, req("POST", "/state").status)
         assertEquals(404, req("GET", "/nope").status)
+    }
+
+    // ------------------------------------------------------------ test-only debug commands
+
+    @Test
+    fun rawCommandBytesAreFramed() {
+        val r = req("POST", "/debug/raw", "{\"hex\":\"08 02 ff 00 00 80\"}")
+        assertEquals(200, r.status)
+        val cmd = light.raws.single()
+        assertEquals(0x0802, cmd.code)
+        assertEquals("55 AA 04 08 02 FF 00 00 80 73", r.obj().getString("sent"))
+        assertEquals("", r.obj().getString("reply"))
+        assertTrue(r.obj().isNull("parsed"))
+        // Nothing else was done to the light.
+        assertTrue(light.calls.isEmpty())
+    }
+
+    @Test
+    fun wholeFrameIsSentExactly() {
+        // A deliberately wrong checksum must go out unchanged.
+        val r = req("POST", "/debug/raw", "{\"hex\":\"55AA030802FF000000\"}")
+        assertEquals(200, r.status)
+        assertEquals("55 AA 03 08 02 FF 00 00 00", r.obj().getString("sent"))
+        assertEquals(0x0802, light.raws.single().code)
+    }
+
+    @Test
+    fun statusReplyIsExplained() {
+        light.nextReply = LightProtocol.frame(0x8815, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x40, 0x01, 0x00, 0x00)
+        val r = req("POST", "/debug/raw", "{\"hex\":\"0815 06\"}").obj()
+        assertEquals("55 AA 09 88 15 00 00 00 FF 00 40 01 00 00 1A", r.getString("reply"))
+        val parsed = r.getJSONObject("parsed")
+        assertEquals("0815", parsed.getString("cmd"))
+        assertTrue(parsed.getBoolean("isReply"))
+        val status = r.getJSONObject("status")
+        assertEquals(0x40, status.getInt("brightness"))
+        assertTrue(status.getBoolean("on"))
+        assertEquals("#0000FF", status.getString("rgb"))
+    }
+
+    @Test
+    fun rawWhenLightUnreachableIs503() {
+        light.reachable = false
+        assertEquals(503, req("POST", "/debug/raw", "{\"hex\":\"0805 01\"}").status)
+    }
+
+    @Test
+    fun rawBadInputIs400() {
+        listOf("{}", "{\"hex\":\"\"}", "{\"hex\":\"08\"}", "{\"hex\":\"0802F\"}", "{\"hex\":\"zz00\"}",
+            "{\"hex\":\"55AA01\"}", "{\"hex\":5}", "not json").forEach {
+            assertEquals(it, 400, req("POST", "/debug/raw", it).status)
+        }
+        assertTrue(light.raws.isEmpty())
+    }
+
+    @Test
+    fun debugNeedsTheCode() {
+        assertEquals(401, req("POST", "/debug/raw", "{\"hex\":\"0805 01\"}", auth = null).status)
+        assertEquals(401, req("POST", "/debug/autopress", "{\"on\":false}", auth = "Bearer WRONG234").status)
+        assertTrue(light.raws.isEmpty())
+        assertTrue(light.autoPressOn)
+        assertEquals(405, req("GET", "/debug/raw").status)
+    }
+
+    @Test
+    fun autoPressSwitch() {
+        assertTrue(req("GET", "/debug/autopress").obj().getBoolean("on"))
+        assertFalse(req("POST", "/debug/autopress", "{\"on\":false}").obj().getBoolean("on"))
+        assertFalse(light.autoPressOn)
+        assertEquals(400, req("POST", "/debug/autopress", "{\"on\":\"yes\"}").status)
+        assertFalse(light.autoPressOn)
+        assertTrue(req("POST", "/debug/autopress", "{\"on\":true}").obj().getBoolean("on"))
+        assertTrue(light.autoPressOn)
+    }
+
+    @Test
+    fun rawCommandParsing() {
+        assertNull(LightCommand.raw(byteArrayOf(0x08)))
+        assertNull(LightCommand.raw(byteArrayOf(0x55, 0xAA.toByte(), 0x01)))
+        val bare = LightCommand.raw(byteArrayOf(0x08, 0x01, 0x40))!!
+        assertEquals(LightCommand.brightness(0x40).frame.toList(), bare.frame.toList())
+        val noPayload = LightCommand.raw(byteArrayOf(0x0B, 0x0A))!!
+        assertEquals("55 AA 00 0B 0A EB", RemoteApi.rawJson(RawReply(noPayload.frame, ByteArray(0))).getString("sent"))
+        assertEquals(listOf<Byte>(1, 2), RemoteApi.bytesOf("01:02")!!.toList())
+        assertEquals(listOf<Byte>(1, 2), RemoteApi.bytesOf("0x01-02")!!.toList())
     }
 }

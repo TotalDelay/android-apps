@@ -122,6 +122,19 @@ class LightController private constructor(context: Context) {
     // When the last write started (for the log).
     private var lastWriteAt = 0L
 
+    /**
+     * Test-only raw commands from the PC (see [sendRaw]), waiting for the reply read from
+     * a041 after their write: completed with the bytes read, or null when not sent.
+     */
+    private val rawWaits = HashMap<LightCommand, CompletableDeferred<ByteArray?>>()
+
+    /**
+     * Test-only switch (PC control "/debug/autopress"): false stops [AutoPress] from
+     * pressing brightness after colours, so experiments see the light's own behaviour.
+     * Not saved: every app start begins with it on.
+     */
+    @Volatile var autoPressOn = true
+
     /** Commands someone waits on (see [queueAndTrack]): completed true once the light acknowledged them. */
     private val tracked = HashMap<LightCommand, CompletableDeferred<Boolean>>()
 
@@ -191,6 +204,27 @@ class LightController private constructor(context: Context) {
         wake.trySend(Unit)
     }
 
+    /** What came back from a raw command: [reply] is what a041 held after the write (often empty). */
+    class RawResult(val sent: ByteArray, val reply: ByteArray)
+
+    /**
+     * Test-only (PC control "/debug/raw"): sends [cmd] through the same queue and write as
+     * every other command, then reads a041 and returns what it holds. Never starts a
+     * brightness press, and stops a pending one. Null when the light could not be reached.
+     */
+    suspend fun sendRaw(cmd: LightCommand, timeoutMs: Long = 30_000L): RawResult? {
+        val done = CompletableDeferred<ByteArray?>()
+        synchronized(rawWaits) { rawWaits[cmd] = done }
+        autoPress.userSent(cmd)
+        enqueue(cmd)
+        wake.trySend(Unit)
+        val reply = withTimeoutOrNull(timeoutMs) { done.await() }
+        synchronized(rawWaits) { rawWaits.remove(cmd) }
+        return reply?.let { RawResult(cmd.frame, it) }
+    }
+
+    private fun isRaw(cmd: LightCommand) = synchronized(rawWaits) { cmd in rawWaits }
+
     /** What [AutoPress] uses: the same queue and worker as [send], plus a signal once the light took it. */
     private fun queueAndTrack(cmd: LightCommand): CompletableDeferred<Boolean> {
         val done = CompletableDeferred<Boolean>()
@@ -210,6 +244,7 @@ class LightController private constructor(context: Context) {
     /** Tells whoever waits on [cmd] whether the light took it (false: replaced, dropped or failed). */
     private fun finished(cmd: LightCommand, ok: Boolean) {
         synchronized(tracked) { tracked.remove(cmd) }?.complete(ok)
+        if (!ok) synchronized(rawWaits) { rawWaits.remove(cmd) }?.complete(null)
     }
 
     /** Saves the brightness levels the light now has, for the next start (app or widget). */
@@ -342,6 +377,7 @@ class LightController private constructor(context: Context) {
                 }
             }
             val cmd = queue.poll() ?: return
+            val raw = isRaw(cmd)
             val t = SystemClock.elapsedRealtime()
             if (execute(cmd)) {
                 val before = confirmed
@@ -352,7 +388,7 @@ class LightController private constructor(context: Context) {
                 val at = SystemClock.elapsedRealtime()
                 Log.d(TAG, "acknowledged $cmd at t=$at ms, ${at - t} ms after its write")
                 finished(cmd, true)
-                autoPress.acknowledged(cmd)
+                if (!raw && autoPressOn) autoPress.acknowledged(cmd)
                 continue
             }
             Log.w(TAG, "sending $cmd failed")
@@ -376,6 +412,8 @@ class LightController private constructor(context: Context) {
         _light.value = confirmed
         val waiting = synchronized(tracked) { tracked.values.toList().also { tracked.clear() } }
         waiting.forEach { it.complete(false) }
+        val raws = synchronized(rawWaits) { rawWaits.values.toList().also { rawWaits.clear() } }
+        raws.forEach { it.complete(null) }
     }
 
     private fun goIdle(why: String) {
@@ -497,6 +535,7 @@ class LightController private constructor(context: Context) {
         Log.d(TAG, "write ${cmd.frame.toHex()} [$cmd] at t=$now ms ($gap)")
         if (pretendLight) {
             delay(80)
+            if (ready) rawDone(cmd) { pretendReply(cmd) }
             return ready
         }
         val g = gatt ?: return false
@@ -511,8 +550,37 @@ class LightController private constructor(context: Context) {
             val rd = runOp { g.readCharacteristic(r) }
             if (rd?.status != BluetoothGatt.GATT_SUCCESS) return false
             handleIncoming(rd.value)
+            rawDone(cmd) { rd.value ?: ByteArray(0) }
+        } else if (isRaw(cmd)) {
+            val r = readChar ?: return false
+            val rd = runOp { g.readCharacteristic(r) }
+            if (rd?.status != BluetoothGatt.GATT_SUCCESS) return false
+            val value = rd.value ?: ByteArray(0)
+            Log.d(TAG, "raw reply: ${value.toHex()}")
+            handleIncoming(value)
+            rawDone(cmd) { value }
         }
         return true
+    }
+
+    /** Hands the a041 bytes to the PC waiting on raw command [cmd], if it is one. */
+    private fun rawDone(cmd: LightCommand, reply: () -> ByteArray) {
+        val wait = synchronized(rawWaits) { rawWaits.remove(cmd) } ?: return
+        wait.complete(reply())
+    }
+
+    /**
+     * Pretend light only: a status request is answered like the real light does
+     * (payload[1..3] colour, [5] brightness, [6] power), everything else with nothing.
+     */
+    private fun pretendReply(cmd: LightCommand): ByteArray {
+        if (cmd.code != P.CMD_GET_LED_STATUS) return ByteArray(0)
+        val s = confirmed
+        val c = s.color ?: 0
+        return P.frame(
+            P.CMD_GET_LED_STATUS or P.REPLY_BIT,
+            0, c shr 16 and 0xFF, c shr 8 and 0xFF, c and 0xFF, 0, s.brightness ?: 255, if (s.power == false) 0 else 1, 0, 0,
+        )
     }
 
     /** Starts one GATT operation and waits for its callback. Null if it could not start or timed out. */
