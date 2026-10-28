@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Modularity" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0d0d0d</item>
+        <item name="android:statusBarColor">#090909</item>
+        <item name="android:navigationBarColor">#090909</item>
+    </style>
+</resources>
