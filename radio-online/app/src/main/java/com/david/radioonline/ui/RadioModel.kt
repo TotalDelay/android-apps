@@ -48,6 +48,8 @@ class RadioModel(private val activity: ComponentActivity) {
 
     var countries by mutableStateOf<List<Country>>(emptyList())
     var countryQuery by mutableStateOf("")
+    var countryStationQuery by mutableStateOf("")
+    val pinnedCountries = mutableStateListOf<Country>().apply { addAll(pinStore.loadCountries()) }
     var countriesLoading by mutableStateOf(false)
     var country by mutableStateOf<Country?>(null)
     var countryStations by mutableStateOf<List<Station>>(emptyList())
@@ -86,8 +88,14 @@ class RadioModel(private val activity: ComponentActivity) {
         }
     }
 
+    fun isPinned(c: Country) = pinnedCountries.any { it.name == c.name }
+    fun togglePin(c: Country) {
+        if (isPinned(c)) pinnedCountries.removeAll { it.name == c.name } else pinnedCountries.add(c)
+        pinStore.saveCountries(pinnedCountries.toList())
+    }
+
     fun openCountry(c: Country?) {
-        country = c; countryStations = emptyList()
+        country = c; countryStations = emptyList(); countryStationQuery = ""
         if (c == null) return
         countryLoading = true
         scope.launch {

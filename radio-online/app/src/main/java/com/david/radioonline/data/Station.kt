@@ -46,3 +46,10 @@ fun List<Country>.matching(text: String): List<Country> {
     val t = text.trim().lowercase()
     return if (t.isEmpty()) this else filter { it.name.lowercase().contains(t) || it.code.equals(t, true) }
 }
+
+/** Stations whose name or tags contain every word of the text: the search inside a country's list. */
+fun List<Station>.matchingText(text: String): List<Station> {
+    val words = text.lowercase().split(' ').filter { it.isNotBlank() }
+    if (words.isEmpty()) return this
+    return filter { s -> val hay = (s.name + " " + s.tags).lowercase(); words.all { hay.contains(it) } }
+}

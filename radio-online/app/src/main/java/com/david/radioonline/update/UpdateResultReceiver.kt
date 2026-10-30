@@ -24,6 +24,8 @@ class UpdateResultReceiver : BroadcastReceiver() {
                 }
                 if (confirm != null) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // From the background Android may not show the dialog: a notice lets them tap it later.
+                    notifyReady(context, confirm)
                     try {
                         context.startActivity(confirm)
                     } catch (t: Throwable) {
@@ -33,6 +35,7 @@ class UpdateResultReceiver : BroadcastReceiver() {
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 Log.i(TAG, "update installed")
+                context.getSystemService(android.app.NotificationManager::class.java)?.cancel(NOTE_ID)
                 Updater.cleanUp(context)
             }
             else -> {
@@ -42,7 +45,26 @@ class UpdateResultReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun notifyReady(context: Context, confirm: Intent) {
+        try {
+            val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(
+                android.app.NotificationChannel("updates", "App updates", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            val tap = android.app.PendingIntent.getActivity(context, 7, confirm,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+            val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(context, "updates")
+                else @Suppress("DEPRECATION") android.app.Notification.Builder(context)
+            nm.notify(NOTE_ID, b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Radio: new version ready")
+                .setContentText("Tap to install the update")
+                .setContentIntent(tap).setAutoCancel(true).build())
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not post update notice", t)
+        }
+    }
+
     companion object {
+        private const val NOTE_ID = 4711
         private const val TAG = "RadioUpdater"
         const val ACTION = "com.david.radioonline.UPDATE_RESULT"
     }

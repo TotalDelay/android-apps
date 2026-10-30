@@ -17,6 +17,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         com.david.radioonline.update.Updater.checkInBackground(this)
+        com.david.radioonline.update.UpdateWorker.schedule(this)
         model = RadioModel(this)
         setContent { RadioApp(model) }
     }

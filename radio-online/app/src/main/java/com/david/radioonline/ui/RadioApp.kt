@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.david.radioonline.data.Station
 import com.david.radioonline.data.matching
+import com.david.radioonline.data.matchingText
 
 private val scheme = darkColorScheme(
     primary = Color(0xFFFFA94D), onPrimary = Color(0xFF2A1700),
@@ -121,9 +122,24 @@ private fun CountriesTab(m: RadioModel) {
                 IconButton({ m.openCountry(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 Text(c.name, style = MaterialTheme.typography.titleLarge)
             }
+            val kb2 = LocalSoftwareKeyboardController.current
             if (m.countryLoading) Loading()
             else if (m.countryStations.isEmpty()) Note("No stations found.")
-            else LazyColumn(Modifier.fillMaxSize()) { items(m.countryStations, key = { it.url }) { StationRow(m, it) } }
+            else {
+                OutlinedTextField(
+                    m.countryStationQuery, { m.countryStationQuery = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    placeholder = { Text("Search in ${c.name}") },
+                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    trailingIcon = { if (m.countryStationQuery.isNotEmpty()) IconButton({ m.countryStationQuery = "" }) { Icon(Icons.Filled.Close, "Clear") } },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { kb2?.hide() }),
+                )
+                val shownStations = m.countryStations.matchingText(m.countryStationQuery)
+                if (shownStations.isEmpty()) Note("No station by that name.")
+                else LazyColumn(Modifier.fillMaxSize()) { items(shownStations, key = { it.url }) { StationRow(m, it) } }
+            }
         }
         return
     }
@@ -141,18 +157,44 @@ private fun CountriesTab(m: RadioModel) {
         keyboardActions = KeyboardActions(onDone = { kb?.hide() }),
     )
     val shown = m.countries.matching(m.countryQuery)
-    if (shown.isEmpty()) Note("No country by that name.")
+    val pinnedShown = m.pinnedCountries.toList().matching(m.countryQuery)
+        .map { p -> m.countries.firstOrNull { it.name == p.name } ?: p }
+    if (shown.isEmpty() && pinnedShown.isEmpty()) Note("No country by that name.")
     LazyColumn(Modifier.fillMaxSize()) {
+        if (pinnedShown.isNotEmpty()) {
+            item { Header("Pinned countries") }
+            items(pinnedShown, key = { "p" + it.name }) { co -> CountryRow(m, co) { kb?.hide(); m.openCountry(co) } }
+            item { Header("All countries") }
+        }
         items(shown, key = { it.name + it.code }) { co ->
             ListItem(
                 headlineContent = { Text(co.name) },
-                trailingContent = { Text("${co.count}", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                trailingContent = { CountryTrail(m, co) },
                 modifier = Modifier.clickable { kb?.hide(); m.openCountry(co) },
             )
         }
     }
     }
 }
+
+@Composable
+private fun CountryTrail(m: RadioModel, co: com.david.radioonline.data.Country) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("${co.count}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        IconButton({ m.togglePin(co) }) {
+            val pinned = m.isPinned(co)
+            Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (pinned) "Unpin country" else "Pin country",
+                tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun CountryRow(m: RadioModel, co: com.david.radioonline.data.Country, onOpen: () -> Unit) = ListItem(
+    headlineContent = { Text(co.name) },
+    trailingContent = { CountryTrail(m, co) },
+    modifier = Modifier.clickable(onClick = onOpen),
+)
 
 @Composable
 internal fun StationRow(m: RadioModel, s: Station) {

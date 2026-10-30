@@ -25,6 +25,9 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+        })
         session = MediaSession.Builder(this, player).build()
     }
 
@@ -35,7 +38,13 @@ class PlaybackService : MediaSessionService() {
         if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
     }
 
+    companion object {
+        /** True while a station plays: the background updater waits, since installing closes the app. */
+        @Volatile var playing = false
+    }
+
     override fun onDestroy() {
+        playing = false
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()
