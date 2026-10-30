@@ -1,0 +1,185 @@
+package com.david.radioonline.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.david.radioonline.data.Station
+
+private val scheme = darkColorScheme(
+    primary = Color(0xFFFFA94D), onPrimary = Color(0xFF2A1700),
+    background = Color(0xFF101114), surface = Color(0xFF101114),
+    surfaceVariant = Color(0xFF24262C), surfaceContainer = Color(0xFF1A1C21),
+)
+
+@Composable
+fun RadioApp(m: RadioModel) {
+    MaterialTheme(colorScheme = scheme) {
+        Scaffold(
+            bottomBar = {
+                Column {
+                    NowPlayingBar(m)
+                    NavigationBar {
+                        NavigationBarItem(m.tab == Tab.Home, { m.tab = Tab.Home }, { Icon(Icons.Filled.Home, null) }, label = { Text("Home") })
+                        NavigationBarItem(m.tab == Tab.Search, { m.tab = Tab.Search }, { Icon(Icons.Filled.Search, null) }, label = { Text("Search") })
+                        NavigationBarItem(m.tab == Tab.Countries, { m.tab = Tab.Countries; m.loadCountries() }, { Icon(Icons.Filled.Public, null) }, label = { Text("Countries") })
+                    }
+                }
+            },
+        ) { pad ->
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                if (m.fromBackup) Text(
+                    "Showing saved station list, online directory not answering",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+                when (m.tab) {
+                    Tab.Home -> HomeTab(m)
+                    Tab.Search -> SearchTab(m)
+                    Tab.Countries -> CountriesTab(m)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(text: String) = Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+    modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp))
+
+@Composable
+private fun Loading() = Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+
+@Composable
+private fun Note(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+
+@Composable
+private fun HomeTab(m: RadioModel) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (m.pins.isNotEmpty()) {
+            item { Header("Pinned") }
+            items(m.pins.toList(), key = { "p" + it.url }) { StationRow(m, it) }
+        }
+        item { Header("Top stations") }
+        if (m.topLoading) item { Loading() }
+        items(m.top, key = { "t" + it.url }) { StationRow(m, it) }
+    }
+}
+
+@Composable
+private fun SearchTab(m: RadioModel) {
+    val kb = LocalSoftwareKeyboardController.current
+    Column(Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            m.query, { m.query = it },
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            placeholder = { Text("Station name or style, e.g. techno") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = { if (m.query.isNotEmpty()) IconButton({ m.query = ""; m.results = null }) { Icon(Icons.Filled.Close, "Clear") } },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { kb?.hide(); m.search() }),
+        )
+        val r = m.results
+        when {
+            m.searching -> Loading()
+            r == null -> Note("Type a name or a style and press search.")
+            r.isEmpty() -> Note("No stations found.")
+            else -> LazyColumn(Modifier.fillMaxSize()) { items(r, key = { it.url }) { StationRow(m, it) } }
+        }
+    }
+}
+
+@Composable
+private fun CountriesTab(m: RadioModel) {
+    LaunchedEffect(Unit) { m.loadCountries() }
+    val c = m.country
+    if (c != null) {
+        BackHandler { m.openCountry(null) }
+        Column(Modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ m.openCountry(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                Text(c.name, style = MaterialTheme.typography.titleLarge)
+            }
+            if (m.countryLoading) Loading()
+            else if (m.countryStations.isEmpty()) Note("No stations found.")
+            else LazyColumn(Modifier.fillMaxSize()) { items(m.countryStations, key = { it.url }) { StationRow(m, it) } }
+        }
+        return
+    }
+    if (m.countriesLoading) { Loading(); return }
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(m.countries, key = { it.name + it.code }) { co ->
+            ListItem(
+                headlineContent = { Text(co.name) },
+                trailingContent = { Text("${co.count}", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                modifier = Modifier.clickable { m.openCountry(co) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StationRow(m: RadioModel, s: Station) {
+    val isCurrent = m.current?.url == s.url
+    ListItem(
+        leadingContent = { StationIcon(s.favicon) },
+        headlineContent = {
+            Text(s.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.Unspecified, fontWeight = if (isCurrent) FontWeight.SemiBold else null)
+        },
+        supportingContent = {
+            val line = listOf(s.country, s.tagList.take(3).joinToString(", ")).filter { it.isNotBlank() }.joinToString(" · ")
+            if (line.isNotEmpty()) Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        trailingContent = {
+            IconButton({ m.togglePin(s) }) {
+                val pinned = m.isPinned(s)
+                Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (pinned) "Unpin" else "Pin",
+                    tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        modifier = Modifier.clickable { m.play(s) },
+    )
+}
+
+@Composable
+private fun NowPlayingBar(m: RadioModel) {
+    val s = m.current ?: return
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StationIcon(s.favicon.ifBlank { m.top.firstOrNull { it.url == s.url }?.favicon ?: "" })
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(s.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        when { m.error != null -> "Stopped"; m.playing -> "Playing"; m.buffering -> "Connecting…"; else -> "Stopped" },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (m.buffering && !m.playing) CircularProgressIndicator(Modifier.size(24.dp).padding(end = 4.dp), strokeWidth = 2.dp)
+                FilledIconButton({ m.toggle() }) {
+                    Icon(if (m.playing || m.buffering) Icons.Filled.Stop else Icons.Filled.PlayArrow, if (m.playing) "Stop" else "Play")
+                }
+            }
+            m.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+        }
+    }
+}
