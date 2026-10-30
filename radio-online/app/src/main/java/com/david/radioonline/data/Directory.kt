@@ -37,7 +37,7 @@ class Directory(context: Context) {
         try {
             Answer(onlineCall(), false)
         } catch (e: Exception) {
-            offlineUntil = System.currentTimeMillis() + 60_000 // do not wait on dead servers on every tap
+            offlineUntil = System.currentTimeMillis() + 600_000 // do not wait on dead servers on every tap; retry after 10 minutes
             Answer(offline(), true)
         }
     }
