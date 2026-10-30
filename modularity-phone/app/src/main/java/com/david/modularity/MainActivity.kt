@@ -95,6 +95,12 @@ class MainActivity : ComponentActivity() {
                 if (req.isForMainFrame) showOffline(err.description?.toString() ?: "")
             }
             override fun onPageFinished(view: WebView, url: String) { if (!offline) handle(intent) }
+            // a link out of the app (any address but the PC's) opens in the phone's browser
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                val u = req.url
+                if (u.scheme !in listOf("http", "https") || u.host == Uri.parse(pc.appUrl).host) return false
+                openOutside(u.toString()); return true
+            }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { recreate(); return true }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -196,7 +202,15 @@ class MainActivity : ComponentActivity() {
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
     }
 
+    private fun openOutside(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+    }
+
     inner class Bridge {
+        /** A link clicked in the page (ui/lib.js): open it in the phone's browser. */
+        @JavascriptInterface fun openUrl(url: String) {
+            if (url.startsWith("http://") || url.startsWith("https://")) runOnUiThread { openOutside(url) }
+        }
         @JavascriptInterface fun copy(text: String) {
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Modularity", text))
         }
