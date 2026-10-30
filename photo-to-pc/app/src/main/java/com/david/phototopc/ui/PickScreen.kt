@@ -55,6 +55,7 @@ import com.david.phototopc.data.Chat
 import com.david.phototopc.data.Chats
 import com.david.phototopc.data.PcApi
 import com.david.phototopc.data.PcError
+import com.david.phototopc.data.Shot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -63,21 +64,23 @@ import kotlinx.coroutines.Dispatchers
 sealed class SendState {
     object Idle : SendState()
     class Sending(val to: Chat) : SendState()
-    class Sent(val to: Chat, val name: String) : SendState()
+    class Sent(val to: Chat, val names: List<String>) : SendState()
     class Failed(val to: Chat, val why: String) : SendState()
 }
 
 /**
- * The photo just taken on top, and under it every chat open on the PC (grouped by
+ * The photo(s) just taken or picked on top, and under it every chat open on the PC (grouped by
  * environment, the one on screen first), then recent chats without a window.
- * Tapping one sends the photo there.
+ * Tapping one sends every photo there, in order.
  */
 @Composable
-fun PickScreen(shot: Shot, api: PcApi, onRetake: () -> Unit, onSettings: () -> Unit, onSent: () -> Unit) {
+fun PickScreen(shots: List<Shot>, api: PcApi, onRetake: () -> Unit, onSettings: () -> Unit, onSent: () -> Unit) {
+    val shot = shots.first()
     var chats by remember { mutableStateOf<Chats?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
     var send by remember { mutableStateOf<SendState>(SendState.Idle) }
+    var progress by remember { mutableStateOf(0) }   // photos already on the PC in this sending (kept apart from `send`, which restarts the job when it changes)
     val thumb = remember(shot.file) {
         val o = BitmapFactory.Options().apply { inSampleSize = 4 }
         BitmapFactory.decodeFile(shot.file.path, o)
@@ -95,10 +98,18 @@ fun PickScreen(shot: Shot, api: PcApi, onRetake: () -> Unit, onSettings: () -> U
     LaunchedEffect(send) {
         val s = send
         if (s is SendState.Sending) {
+            val names = ArrayList<String>()
+            progress = 0
             try {
-                val name = api.sendPhoto(shot.file, s.to, shot.name)
-                send = SendState.Sent(s.to, name)
-            } catch (e: Exception) { send = SendState.Failed(s.to, e.message ?: "Sending failed") }
+                for (sh in shots) {
+                    names.add(api.sendPhoto(sh.file, s.to, sh.name))
+                    progress = names.size
+                }
+                send = SendState.Sent(s.to, names)
+            } catch (e: Exception) {
+                val why = e.message ?: "Sending failed"
+                send = SendState.Failed(s.to, if (names.isEmpty()) why else "$why. ${names.size} of ${shots.size} got there.")
+            }
         }
         if (s is SendState.Sent) { delay(1100); onSent() }
     }
@@ -113,7 +124,7 @@ fun PickScreen(shot: Shot, api: PcApi, onRetake: () -> Unit, onSettings: () -> U
                     Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Pill("Retake", onClick = onRetake)
+                    Pill(if (shots.size > 1 || shot.name.length != 19) "Back" else "Retake", onClick = onRetake)
                     Row {
                         IconButton(onClick = { refreshTick++ }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Paper) }
                         IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = Paper) }
@@ -122,6 +133,11 @@ fun PickScreen(shot: Shot, api: PcApi, onRetake: () -> Unit, onSettings: () -> U
                 Text(
                     "Send to…", color = Paper, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 6.dp),
+                )
+                if (shots.size > 1) Text(
+                    "${shots.size} photos", color = Paper, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)
+                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
 
@@ -148,7 +164,7 @@ fun PickScreen(shot: Shot, api: PcApi, onRetake: () -> Unit, onSettings: () -> U
                         is SendState.Sending -> {
                             CircularProgressIndicator(color = Sky, strokeWidth = 3.dp, modifier = Modifier.size(56.dp))
                             Spacer(Modifier.height(22.dp))
-                            Text("Sending to", color = Fog, fontSize = 14.sp)
+                            Text(if (shots.size > 1) "Sending ${(progress + 1).coerceAtMost(shots.size)} of ${shots.size} to" else "Sending to", color = Fog, fontSize = 14.sp)
                             Text(s.to.label, color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Medium)
                         }
                         is SendState.Sent -> {
@@ -159,7 +175,7 @@ fun PickScreen(shot: Shot, api: PcApi, onRetake: () -> Unit, onSettings: () -> U
                             Text("In the chat", color = Fog, fontSize = 14.sp)
                             Text(s.to.label, color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(6.dp))
-                            Text("${s.name}.jpg", color = Fog, fontSize = 13.sp)
+                            Text(if (s.names.size > 1) "${s.names.size} photos" else "${s.names.first()}.jpg", color = Fog, fontSize = 13.sp)
                         }
                         is SendState.Failed -> {
                             Text("Could not send", color = Rose, fontSize = 20.sp, fontWeight = FontWeight.Medium)

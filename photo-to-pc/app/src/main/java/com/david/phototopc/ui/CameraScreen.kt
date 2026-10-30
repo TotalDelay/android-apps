@@ -60,21 +60,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import java.io.File
-import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-/** A photo taken here: the JPEG file (upright, no rotation tag) and the name the PC will use. */
-class Shot(val file: File, val name: String)
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.PhotoLibrary
+import com.david.phototopc.data.Pictures
+import com.david.phototopc.data.Shot
 
 /**
- * Full-screen viewfinder with a shutter ring, flash, front/back and a settings gear.
- * Taking a picture writes an upright JPEG into the cache folder and calls [onShot].
+ * Full-screen viewfinder with a shutter ring, flash, front/back, a gallery button and a settings gear.
+ * Taking a picture writes an upright JPEG into the cache folder and calls [onShot]; picking from the
+ * gallery (one or more) calls [onPicked] with the pictures' content addresses.
  */
 @Composable
-fun CameraScreen(onShot: (Shot) -> Unit, onSettings: () -> Unit, hint: String? = null) {
+fun CameraScreen(onShot: (Shot) -> Unit, onPicked: (List<Uri>) -> Unit, onSettings: () -> Unit, hint: String? = null) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val controller = remember {
@@ -89,6 +89,7 @@ fun CameraScreen(onShot: (Shot) -> Unit, onSettings: () -> Unit, hint: String? =
     var taking by remember { mutableStateOf(false) }
     var flashWhite by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris -> if (uris.isNotEmpty()) onPicked(uris) }
 
     DisposableEffect(lifecycle) {
         controller.bindToLifecycle(lifecycle)
@@ -146,6 +147,10 @@ fun CameraScreen(onShot: (Shot) -> Unit, onSettings: () -> Unit, hint: String? =
                 Spacer(Modifier.height(18.dp))
             }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                RoundButton(
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 40.dp),
+                    onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                ) { Icon(Icons.Filled.PhotoLibrary, contentDescription = "From the gallery", tint = Paper) }
                 Shutter(enabled = !taking) {
                     taking = true; error = null; flashWhite = true
                     takeShot(context, controller, front, { shot -> taking = false; onShot(shot) }, { e -> taking = false; error = e })
@@ -210,12 +215,8 @@ private fun writeUpright(context: Context, image: ImageProxy, mirror: Boolean): 
     if (deg != 0) m.postRotate(deg.toFloat())
     if (mirror) m.postScale(-1f, 1f)   // a selfie as the viewfinder showed it
     val out: Bitmap = if (deg != 0 || mirror) Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true) else src
-    val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.US).format(Date())
-    val dir = File(context.cacheDir, "shots").apply { mkdirs() }
-    dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3_600_000 }?.forEach { it.delete() }
-    val file = File(dir, "$stamp.jpg")
-    FileOutputStream(file).use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-    if (out !== src) src.recycle()
-    out.recycle()
-    return Shot(file, stamp)
+    try { return Pictures.write(context, out, Pictures.stamp()) } finally {
+        if (out !== src) src.recycle()
+        out.recycle()
+    }
 }
