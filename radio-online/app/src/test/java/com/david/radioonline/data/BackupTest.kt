@@ -1,0 +1,37 @@
+package com.david.radioonline.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class BackupTest {
+    private val small = Backup(listOf(
+        Station("Techno Base", "http://a", "Germany", "DE", "dance,electronic", votes = 10, clicks = 5),
+        Station("Radio Rock", "http://b", "Croatia", "HR", "rock", clicks = 50),
+        Station("Club FM", "http://c", "Croatia", "HR", "techno,house", clicks = 100),
+    ))
+
+    @Test fun searchMatchesNameAndTags() {
+        assertEquals(listOf("Club FM", "Techno Base"), small.search("techno").map { it.name })
+        assertEquals(listOf("Radio Rock"), small.search("ROCK radio").map { it.name })
+        assertTrue(small.search("  ").isEmpty())
+    }
+
+    @Test fun countriesAndByCountry() {
+        val cs = small.countries()
+        assertEquals("Croatia", cs.first().name); assertEquals(2, cs.first().count)
+        assertEquals(listOf("Club FM", "Radio Rock"), small.byCountry(cs.first()).map { it.name })
+    }
+
+    @Test fun shippedAssetWorks() {
+        val f = listOf("src/main/assets/stations.json", "app/src/main/assets/stations.json").map(::File).first { it.exists() }
+        assertTrue(f.length() < 1_100_000)
+        val b = Backup.parse(f.readText())
+        assertTrue(b.stations.size > 2000)
+        assertEquals(100, b.top().size)
+        assertTrue(b.search("techno").size > 5)
+        val hr = b.countries().first { it.name == "Croatia" }
+        assertTrue(b.byCountry(hr).isNotEmpty())
+    }
+}
