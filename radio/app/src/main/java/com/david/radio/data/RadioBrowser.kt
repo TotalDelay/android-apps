@@ -3,34 +3,58 @@ package com.david.radio.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import java.net.URLEncoder
 
 /** The community Radio Browser directory (radio-browser.info): where every station comes from. */
 object RadioBrowser {
-    private const val AGENT = "Modularity Radio Android/1.0"
-    private val hosts = mutableListOf("https://all.api.radio-browser.info", "https://de1.api.radio-browser.info", "https://fi1.api.radio-browser.info", "https://nl1.api.radio-browser.info")
+    private val fixed = listOf("https://all.api.radio-browser.info", "https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://at1.api.radio-browser.info", "https://fi1.api.radio-browser.info", "https://nl1.api.radio-browser.info")
+    private val hosts = fixed.toMutableList()
+    private var listAt = 0L
 
     data class Named(val name: String, val count: Int, val code: String = "")
+
+    private fun fetch(h: String, path: String, q: String, readMs: Long): String {
+        val req = Request.Builder().url("$h$path${if (q.isEmpty()) "" else "?$q"}").build()
+        Net.client.newBuilder().readTimeout(readMs, TimeUnit.MILLISECONDS).build().newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw Exception("Radio Browser answered ${r.code}")
+            return r.body!!.string()
+        }
+    }
+
+    /** The directory's own list of servers; the fixed names stay as the last resort. */
+    private fun refreshServers() {
+        if (System.currentTimeMillis() - listAt < 6 * 3600_000L) return
+        listAt = System.currentTimeMillis()
+        for (h in hosts.toList()) {
+            try {
+                val a = JSONArray(fetch(h, "/json/servers", "", 8000))
+                val names = (0 until a.length()).map { a.getJSONObject(it).optString("name") }
+                    .filter { it.endsWith(".radio-browser.info") }.distinct().map { "https://$it" }
+                if (names.isNotEmpty()) {
+                    val keep = hosts.filter { it in names }
+                    hosts.clear(); hosts.addAll(keep + names.filter { it !in keep } + fixed.filter { it !in names })
+                    return
+                }
+            } catch (_: Exception) {}
+        }
+        listAt = 0
+    }
 
     private suspend fun get(path: String, params: Map<String, Any?> = emptyMap(), readMs: Int = 15000): String = withContext(Dispatchers.IO) {
         val q = params.filterValues { it != null && it.toString().isNotEmpty() }
             .map { (k, v) -> "$k=${URLEncoder.encode(v.toString(), "UTF-8")}" }.joinToString("&")
-        var last: Exception? = null
+        refreshServers()
+        var last: Exception? = null; var answered = false
         for (h in hosts.toList()) {
             try {
-                val c = URL("$h$path${if (q.isEmpty()) "" else "?$q"}").openConnection() as HttpURLConnection
-                c.connectTimeout = 6000; c.readTimeout = readMs; c.setRequestProperty("User-Agent", AGENT)
-                try {
-                    if (c.responseCode != 200) throw Exception("Radio Browser answered ${c.responseCode}")
-                    val body = c.inputStream.bufferedReader().readText()
-                    if (h != hosts[0]) { hosts.remove(h); hosts.add(0, h) }
-                    return@withContext body
-                } finally { c.disconnect() }
-            } catch (e: Exception) { last = e }
+                val body = fetch(h, path, q, readMs.toLong())
+                if (h != hosts[0]) { hosts.remove(h); hosts.add(0, h) }
+                return@withContext body
+            } catch (e: Exception) { last = e; if (e !is java.io.IOException) answered = true }
         }
-        throw Exception("Radio Browser cannot be reached (${last?.message})")
+        throw Exception(if (answered) "Radio Browser is not answering right now (${last?.message})" else "No internet connection")
     }
 
     suspend fun search(name: String = "", tag: String = "", countryCode: String = "", language: String = "", order: String = "clickcount", limit: Int = 100): List<Station> {

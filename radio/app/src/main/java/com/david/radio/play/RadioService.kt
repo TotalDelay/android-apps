@@ -52,6 +52,8 @@ class RadioService : MediaLibraryService() {
         super.onCreate()
         store = Store.get(this)
         player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(com.david.radio.data.Net.client).setUserAgent(com.david.radio.data.Net.AGENT)))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)

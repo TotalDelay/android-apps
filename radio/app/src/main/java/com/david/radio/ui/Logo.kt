@@ -35,9 +35,7 @@ private suspend fun load(url: String): Bitmap? = withContext(Dispatchers.IO) {
     cache.get(url)?.let { return@withContext it }
     if (url in failed) return@withContext null
     try {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 5000; c.readTimeout = 8000; c.instanceFollowRedirects = true
-        val bytes = c.inputStream.use { it.readBytes() }; c.disconnect()
+        val bytes = com.david.radio.data.Net.client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r -> if (!r.isSuccessful) throw java.io.IOException("${r.code}"); r.body!!.bytes() }
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
         var s = 1; while (o.outWidth / s > 256) s *= 2
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })?.also { cache.put(url, it) }
