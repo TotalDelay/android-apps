@@ -46,3 +46,38 @@ fun List<Country>.matching(text: String): List<Country> {
     val t = text.trim().lowercase()
     return if (t.isEmpty()) this else filter { it.name.lowercase().contains(t) || it.code.equals(t, true) }
 }
+
+/** Stations whose name or tags contain every word of the text: the search inside a country's list. */
+fun List<Station>.matchingText(text: String): List<Station> {
+    val words = text.lowercase().split(' ').filter { it.isNotBlank() }
+    if (words.isEmpty()) return this
+    return filter { s -> val hay = (s.name + " " + s.tags).lowercase(); words.all { hay.contains(it) } }
+}
+
+private val SHORT_COUNTRY = mapOf(
+    "the united states of america" to "USA",
+    "the united kingdom of great britain and northern ireland" to "UK",
+    "the russian federation" to "Russia",
+    "islamic republic of iran" to "Iran",
+    "the democratic peoples republic of korea" to "North Korea",
+    "the republic of korea" to "South Korea",
+    "the united arab emirates" to "UAE",
+    "taiwan, republic of china" to "Taiwan",
+    "bosnia and herzegovina" to "Bosnia",
+    "syrian arab republic" to "Syria",
+    "the democratic republic of the congo" to "DR Congo",
+    "republic of north macedonia" to "North Macedonia",
+    "the republic of moldova" to "Moldova",
+    "the dominican republic" to "Dominican Rep.",
+    "the falkland islands malvinas" to "Falklands",
+    "united republic of tanzania" to "Tanzania",
+    "the netherlands" to "Netherlands",
+    "the philippines" to "Philippines",
+)
+
+/** A short country name for station rows, so the tags still fit ("UK", "USA", "Bosnia"). */
+fun shortCountry(name: String): String {
+    val n = name.trim()
+    SHORT_COUNTRY[n.lowercase()]?.let { return it }
+    return if (n.startsWith("The ", ignoreCase = true)) n.substring(4) else n
+}

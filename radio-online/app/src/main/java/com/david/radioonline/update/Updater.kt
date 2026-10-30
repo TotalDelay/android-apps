@@ -47,6 +47,16 @@ object Updater {
         }, "radio-updater").start()
     }
 
+    /** Blocking, for the background job. Skips (and counts as done) when a check is already running. */
+    fun checkNowIfIdle(context: Context): Boolean {
+        if (!running.compareAndSet(false, true)) return true
+        try {
+            return checkAndInstall(context)
+        } finally {
+            running.set(false)
+        }
+    }
+
     /** Blocking. Returns true when latest.json was read (update or not). */
     fun checkAndInstall(context: Context): Boolean {
         val json = try {
@@ -137,6 +147,11 @@ object Updater {
             val pending = PendingIntent.getBroadcast(context, sessionId, intent, flags)
             session.commit(pending.intentSender)
         }
+    }
+
+    /** After a failed or cancelled install: check again on the next start or return to the app. */
+    internal fun forgetLastCheck(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_LAST_CHECK).apply()
     }
 
     /** Called by the receiver once the install is over (or failed). */

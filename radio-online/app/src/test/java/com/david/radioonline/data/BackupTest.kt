@@ -38,6 +38,21 @@ class BackupTest {
         assertTrue(b.stations.count { it.lat != null } > 1000)
     }
 
+    @Test fun searchInsideCountry() {
+        val hr = small.byCountry(Country("Croatia", "HR", 2))
+        assertEquals(listOf("Radio Rock"), hr.matchingText("rock").map { it.name })
+        assertEquals(listOf("Club FM"), hr.matchingText("HOUSE club").map { it.name })
+        assertEquals(2, hr.matchingText(" ").size)
+    }
+
+    @Test fun shortCountryNames() {
+        assertEquals("UK", shortCountry("The United Kingdom Of Great Britain And Northern Ireland"))
+        assertEquals("USA", shortCountry("The United States Of America"))
+        assertEquals("Netherlands", shortCountry("The Netherlands"))
+        assertEquals("Gambia", shortCountry("The Gambia"))
+        assertEquals("Croatia", shortCountry("Croatia"))
+    }
+
     @Test fun countrySearch() {
         val cs = listOf(Country("Croatia", "HR", 9), Country("Bosnia And Herzegovina", "BA", 141), Country("Germany", "DE", 300))
         assertEquals(listOf("Bosnia And Herzegovina"), cs.matching(" HERZ ").map { it.name })

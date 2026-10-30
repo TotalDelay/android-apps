@@ -16,11 +16,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        com.david.radioonline.update.Updater.checkInBackground(this)
+        com.david.radioonline.update.UpdateWorker.schedule(this)
         model = RadioModel(this)
         setContent { RadioApp(model) }
     }
 
     override fun onStart() { super.onStart(); model.connect() }
+    // Back from Settings after allowing installs: an update that was stopped there is tried again (once a day otherwise).
+    override fun onResume() { super.onResume(); com.david.radioonline.update.Updater.checkInBackground(this) }
     override fun onStop() { model.disconnect(); super.onStop() }
 }
