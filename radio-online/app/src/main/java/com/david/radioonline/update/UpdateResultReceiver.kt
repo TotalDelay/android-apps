@@ -41,6 +41,8 @@ class UpdateResultReceiver : BroadcastReceiver() {
             else -> {
                 Log.w(TAG, "update failed: status $status $message")
                 Updater.cleanUp(context)
+                // Often the first time: Android sent them to Settings to allow installs. Try again when they come back.
+                Updater.forgetLastCheck(context)
             }
         }
     }

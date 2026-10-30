@@ -139,6 +139,11 @@ object Updater {
         }
     }
 
+    /** After a failed or cancelled install: check again on the next start or return to the app. */
+    internal fun forgetLastCheck(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_LAST_CHECK).apply()
+    }
+
     /** Called by the receiver once the install is over (or failed). */
     internal fun cleanUp(context: Context) {
         File(context.cacheDir, APK_NAME).delete()
