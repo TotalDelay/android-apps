@@ -206,7 +206,7 @@ internal fun StationRow(m: RadioModel, s: Station) {
                 color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.Unspecified, fontWeight = if (isCurrent) FontWeight.SemiBold else null)
         },
         supportingContent = {
-            val line = listOf(s.country, s.tagList.take(3).joinToString(", ")).filter { it.isNotBlank() }.joinToString(" · ")
+            val line = listOf(com.david.radioonline.data.shortCountry(s.country), s.tagList.take(3).joinToString(", ")).filter { it.isNotBlank() }.joinToString(" · ")
             if (line.isNotEmpty()) Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         trailingContent = {

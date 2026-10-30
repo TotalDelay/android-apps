@@ -45,6 +45,14 @@ class BackupTest {
         assertEquals(2, hr.matchingText(" ").size)
     }
 
+    @Test fun shortCountryNames() {
+        assertEquals("UK", shortCountry("The United Kingdom Of Great Britain And Northern Ireland"))
+        assertEquals("USA", shortCountry("The United States Of America"))
+        assertEquals("Netherlands", shortCountry("The Netherlands"))
+        assertEquals("Gambia", shortCountry("The Gambia"))
+        assertEquals("Croatia", shortCountry("Croatia"))
+    }
+
     @Test fun countrySearch() {
         val cs = listOf(Country("Croatia", "HR", 9), Country("Bosnia And Herzegovina", "BA", 141), Country("Germany", "DE", 300))
         assertEquals(listOf("Bosnia And Herzegovina"), cs.matching(" HERZ ").map { it.name })
