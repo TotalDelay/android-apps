@@ -21,7 +21,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         if (PlaybackService.playing) return Result.retry()
         return withContext(Dispatchers.IO) {
-            if (Updater.checkAndInstall(applicationContext)) Result.success() else Result.retry()
+            if (Updater.checkNowIfIdle(applicationContext)) Result.success() else Result.retry()
         }
     }
 

@@ -47,6 +47,16 @@ object Updater {
         }, "radio-updater").start()
     }
 
+    /** Blocking, for the background job. Skips (and counts as done) when a check is already running. */
+    fun checkNowIfIdle(context: Context): Boolean {
+        if (!running.compareAndSet(false, true)) return true
+        try {
+            return checkAndInstall(context)
+        } finally {
+            running.set(false)
+        }
+    }
+
     /** Blocking. Returns true when latest.json was read (update or not). */
     fun checkAndInstall(context: Context): Boolean {
         val json = try {
