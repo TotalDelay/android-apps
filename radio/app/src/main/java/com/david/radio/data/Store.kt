@@ -10,7 +10,7 @@ import org.json.JSONArray
  * What the phone keeps: pinned stations and recent stations, kept only on the phone. One instance for the whole app (the screens
  * and the player service share it).
  */
-class Store internal constructor(private val prefs: SharedPreferences) {
+class Store internal constructor(private val prefs: SharedPreferences, private val defaultPins: () -> String? = { null }) {
     init {
         // Leftovers from the old PC sync: harmless to drop, pins and recent keep their keys and format.
         if (prefs.contains("pending") || prefs.contains("syncedAt")) prefs.edit().remove("pending").remove("syncedAt").apply()
@@ -46,6 +46,14 @@ class Store internal constructor(private val prefs: SharedPreferences) {
         setPins(l)
     }
     private fun setPins(l: List<Station>) { _pins.value = l; write("pins", l); remember(l) }
+    init {
+        // First run: start with David's pinned stations, shipped with the app (assets/default_pins.json).
+        if (_pins.value.isEmpty() && !prefs.getBoolean("seeded", false)) {
+            try { defaultPins()?.let { setPins(Station.list(JSONArray(it))) } } catch (_: Exception) {}
+            prefs.edit().putBoolean("seeded", true).apply()
+        }
+    }
+
     @Synchronized fun played(s: Station) {
         val l = (listOf(s) + _recent.value.filter { it.uuid != s.uuid }).take(40)
         _recent.value = l; write("recent", l); remember(listOf(s))
@@ -53,6 +61,6 @@ class Store internal constructor(private val prefs: SharedPreferences) {
 
     companion object {
         @Volatile private var one: Store? = null
-        fun get(ctx: Context): Store = one ?: synchronized(this) { one ?: Store(ctx.applicationContext.getSharedPreferences("radio", Context.MODE_PRIVATE)).also { one = it } }
+        fun get(ctx: Context): Store = one ?: synchronized(this) { one ?: Store(ctx.applicationContext.getSharedPreferences("radio", Context.MODE_PRIVATE)) { try { ctx.applicationContext.assets.open("default_pins.json").bufferedReader().readText() } catch (_: Exception) { null } }.also { one = it } }
     }
 }

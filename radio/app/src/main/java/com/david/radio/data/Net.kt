@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
  * station streams and logos.
  */
 object Net {
-    const val AGENT = "Modularity Radio Android/1.4"
+    const val AGENT = "Modularity Radio Android/1.5"
     private val resolvers = listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/resolve")
 
     private class Entry(val addrs: List<InetAddress>, val until: Long)
