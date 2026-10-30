@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.david.radioonline.data.Station
+import com.david.radioonline.data.matching
 
 private val scheme = darkColorScheme(
     primary = Color(0xFFFFA94D), onPrimary = Color(0xFF2A1700),
@@ -39,7 +40,8 @@ fun RadioApp(m: RadioModel) {
                     NavigationBar {
                         NavigationBarItem(m.tab == Tab.Home, { m.tab = Tab.Home }, { Icon(Icons.Filled.Home, null) }, label = { Text("Home") })
                         NavigationBarItem(m.tab == Tab.Search, { m.tab = Tab.Search }, { Icon(Icons.Filled.Search, null) }, label = { Text("Search") })
-                        NavigationBarItem(m.tab == Tab.Countries, { m.tab = Tab.Countries; m.loadCountries() }, { Icon(Icons.Filled.Public, null) }, label = { Text("Countries") })
+                        NavigationBarItem(m.tab == Tab.Countries, { m.tab = Tab.Countries; m.loadCountries() }, { Icon(Icons.Filled.Flag, null) }, label = { Text("Countries") })
+                        NavigationBarItem(m.tab == Tab.Globe, { m.tab = Tab.Globe }, { Icon(Icons.Filled.Public, null) }, label = { Text("Globe") })
                     }
                 }
             },
@@ -54,6 +56,7 @@ fun RadioApp(m: RadioModel) {
                     Tab.Home -> HomeTab(m)
                     Tab.Search -> SearchTab(m)
                     Tab.Countries -> CountriesTab(m)
+                    Tab.Globe -> GlobeTab(m)
                 }
             }
         }
@@ -65,10 +68,10 @@ private fun Header(text: String) = Text(text, style = MaterialTheme.typography.t
     modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp))
 
 @Composable
-private fun Loading() = Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+internal fun Loading() = Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 
 @Composable
-private fun Note(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+internal fun Note(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
 
 @Composable
 private fun HomeTab(m: RadioModel) {
@@ -125,19 +128,34 @@ private fun CountriesTab(m: RadioModel) {
         return
     }
     if (m.countriesLoading) { Loading(); return }
+    val kb = LocalSoftwareKeyboardController.current
+    Column(Modifier.fillMaxSize()) {
+    OutlinedTextField(
+        m.countryQuery, { m.countryQuery = it },
+        modifier = Modifier.fillMaxWidth().padding(12.dp),
+        placeholder = { Text("Find a country, e.g. Bosnia") },
+        leadingIcon = { Icon(Icons.Filled.Search, null) },
+        trailingIcon = { if (m.countryQuery.isNotEmpty()) IconButton({ m.countryQuery = "" }) { Icon(Icons.Filled.Close, "Clear") } },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { kb?.hide() }),
+    )
+    val shown = m.countries.matching(m.countryQuery)
+    if (shown.isEmpty()) Note("No country by that name.")
     LazyColumn(Modifier.fillMaxSize()) {
-        items(m.countries, key = { it.name + it.code }) { co ->
+        items(shown, key = { it.name + it.code }) { co ->
             ListItem(
                 headlineContent = { Text(co.name) },
                 trailingContent = { Text("${co.count}", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                modifier = Modifier.clickable { m.openCountry(co) },
+                modifier = Modifier.clickable { kb?.hide(); m.openCountry(co) },
             )
         }
+    }
     }
 }
 
 @Composable
-private fun StationRow(m: RadioModel, s: Station) {
+internal fun StationRow(m: RadioModel, s: Station) {
     val isCurrent = m.current?.url == s.url
     ListItem(
         leadingContent = { StationIcon(s.favicon) },

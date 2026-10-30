@@ -33,5 +33,16 @@ class BackupTest {
         assertTrue(b.search("techno").size > 5)
         val hr = b.countries().first { it.name == "Croatia" }
         assertTrue(b.byCountry(hr).isNotEmpty())
+        val ba = b.countries().matching("bosnia").single()
+        assertTrue(b.byCountry(ba).size > 100)
+        assertTrue(b.stations.count { it.lat != null } > 1000)
+    }
+
+    @Test fun countrySearch() {
+        val cs = listOf(Country("Croatia", "HR", 9), Country("Bosnia And Herzegovina", "BA", 141), Country("Germany", "DE", 300))
+        assertEquals(listOf("Bosnia And Herzegovina"), cs.matching(" HERZ ").map { it.name })
+        assertEquals(listOf("Croatia"), cs.matching("hr").map { it.name })
+        assertEquals(3, cs.matching("").size)
+        assertTrue(cs.matching("xyz").isEmpty())
     }
 }

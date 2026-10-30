@@ -27,10 +27,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tab { Home, Search, Countries }
+enum class Tab { Home, Search, Countries, Globe }
 
 class RadioModel(private val activity: ComponentActivity) {
-    private val dir = Directory(activity)
+    val dir = Directory(activity)
     private val pinStore = Pins(activity)
     private val scope get() = activity.lifecycleScope
 
@@ -47,6 +47,7 @@ class RadioModel(private val activity: ComponentActivity) {
     private var searchJob: Job? = null
 
     var countries by mutableStateOf<List<Country>>(emptyList())
+    var countryQuery by mutableStateOf("")
     var countriesLoading by mutableStateOf(false)
     var country by mutableStateOf<Country?>(null)
     var countryStations by mutableStateOf<List<Station>>(emptyList())
