@@ -50,12 +50,13 @@ fun RadioApp(a: MainActivity, store: Store) {
     val recent by store.recent.collectAsStateWithLifecycle()
     val sync by store.sync.collectAsStateWithLifecycle()
     val pending by store.pending.collectAsStateWithLifecycle()
+    val syncOn by store.syncOn.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     Scaffold(containerColor = Ink, topBar = {
         Row(Modifier.statusBarsPadding().fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("RADIO", fontFamily = Mono, fontWeight = FontWeight.Medium, letterSpacing = 3.sp, fontSize = 18.sp, color = Amber, modifier = Modifier.weight(1f))
-            SyncChip(sync, pending.size) { a.syncNow() }
+            SyncChip(syncOn, sync, pending.size, onSync = { a.syncNow() }, onSwitch = { store.setSyncOn(it) })
         }
     }, bottomBar = { NowPlaying(a, now, pins, store) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
@@ -78,27 +79,44 @@ fun RadioApp(a: MainActivity, store: Store) {
     }
 }
 
+/** Top right: the PC sync state. Tapping opens the switch (sync pins with the PC, off by default) and Sync now. */
 @Composable
-private fun SyncChip(s: Store.SyncState, waiting: Int, onClick: () -> Unit) {
+private fun SyncChip(on: Boolean, s: Store.SyncState, waiting: Int, onSync: () -> Unit, onSwitch: (Boolean) -> Unit) {
     val (text, color) = when {
+        !on -> "On its own" to Dim
         s.busy -> "Syncing…" to Fog
         s.error != null -> (if (waiting > 0) "${s.error} · $waiting waiting" else s.error) to Rose
         s.syncedAt > 0 -> "Synced with PC" to Fog
         else -> "Not synced yet" to Dim
     }
-    Row(Modifier.clickable(onClick = onClick).border(1.dp, Line).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (s.error != null) Icons.Default.CloudOff else Icons.Default.CloudDone, null, tint = color, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(6.dp)); Text(text, color = color, fontSize = 11.sp, maxLines = 1)
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.clickable { open = true }.border(1.dp, Line).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (!on) Icons.Default.PhoneAndroid else if (s.error != null) Icons.Default.CloudOff else Icons.Default.CloudDone, null, tint = color, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp)); Text(text, color = color, fontSize = 11.sp, maxLines = 1)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Ink, border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+            Row(Modifier.clickable { onSwitch(!on) }.padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 4.dp).widthIn(min = 220.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Sync pins with PC", color = Paper, fontSize = 13.sp)
+                    Text(if (on) "Pinned stations are kept the same as on the PC" else "Pins stay on this phone only", color = Dim, fontSize = 11.sp)
+                }
+                Spacer(Modifier.width(10.dp))
+                Switch(checked = on, onCheckedChange = { onSwitch(it) }, colors = SwitchDefaults.colors(checkedThumbColor = Ink, checkedTrackColor = Amber))
+            }
+            if (on) DropdownMenuItem(text = { Text("Sync now", color = Paper, fontSize = 13.sp) }, leadingIcon = { Icon(Icons.Default.Sync, null, tint = Fog, modifier = Modifier.size(16.dp)) }, onClick = { open = false; onSync() })
+        }
     }
 }
 
 @Composable
 private fun PinnedList(a: MainActivity, store: Store, pins: List<Station>, now: com.david.radio.Now) {
-    if (pins.isEmpty()) { Empty("No pinned stations yet. Find one in Search and tap its star. Pins are shared with the PC."); return }
+    if (pins.isEmpty()) { Empty("No pinned stations yet. Find one in Search and tap its star."); return }
     var editing by remember { mutableStateOf(false) }
     Column {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${pins.size} pinned · the same on the PC", color = Dim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            val syncOn by store.syncOn.collectAsStateWithLifecycle()
+            Text(if (syncOn) "${pins.size} pinned · the same on the PC" else "${pins.size} pinned", color = Dim, fontSize = 12.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = { editing = !editing }) { Text(if (editing) "DONE" else "ORDER", fontSize = 11.sp, letterSpacing = 1.5.sp) }
         }
         LazyColumn(Modifier.fillMaxSize()) {

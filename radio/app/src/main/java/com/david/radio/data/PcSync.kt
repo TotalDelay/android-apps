@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit
  * (Modularity, engine/phone.ts: GET and POST /radio/pins, header x-key). The PC is reachable only
  * over Tailscale while it is on, so changes made here wait in Store.pending and are sent in order
  * when it answers; then the PC's list is taken as the truth. Runs on app start and resume, after
- * each pin change, and every 15 minutes in the background.
+ * each pin change, and every 15 minutes in the background. Only while the Store's syncOn setting is
+ * on; off (the default) nothing here talks to the PC and the background work is cancelled.
  */
 object PcSync {
     private val lock = Mutex()
@@ -48,6 +49,7 @@ object PcSync {
     /** One round: send what waits, then take the PC's list. Returns false when the PC cannot be reached. */
     suspend fun run(ctx: Context): Boolean = lock.withLock {
         val store = Store.get(ctx)
+        if (!store.syncOn.value) return false
         if (BuildConfig.PC_ADDRESS.isBlank()) { store.syncState(store.sync.value.copy(error = "No PC address in this build")); return false }
         store.syncState(store.sync.value.copy(busy = true))
         withContext(Dispatchers.IO) {
@@ -70,11 +72,14 @@ object PcSync {
         }
     }
 
+    /** Background sync on or off, following the setting. */
     fun schedule(ctx: Context) {
+        if (!Store.get(ctx).syncOn.value) { cancel(ctx); return }
         val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("pins", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<Worker>(15, TimeUnit.MINUTES).setConstraints(net).build())
     }
+    fun cancel(ctx: Context) { WorkManager.getInstance(ctx).apply { cancelUniqueWork("pins"); cancelUniqueWork("pins-now") } }
     /** Soon, with retries while the PC is away (a change was made). */
     fun soon(ctx: Context) {
         val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -84,6 +89,7 @@ object PcSync {
 
     class Worker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
         override suspend fun doWork(): Result {
+            if (!Store.get(applicationContext).syncOn.value) return Result.success()
             val ok = run(applicationContext)
             return if (ok || Store.get(applicationContext).pending.value.isEmpty()) Result.success() else Result.retry()
         }

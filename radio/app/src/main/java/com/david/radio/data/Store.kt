@@ -14,6 +14,10 @@ import org.json.JSONObject
 class Store private constructor(ctx: Context) {
     private val prefs = ctx.getSharedPreferences("radio", Context.MODE_PRIVATE)
 
+    /** Whether pins are kept the same as on the PC (PcSync). Off unless turned on: the app stands on its own. */
+    private val _syncOn = MutableStateFlow(prefs.getBoolean("syncOn", false))
+    val syncOn: StateFlow<Boolean> = _syncOn
+
     private val _pins = MutableStateFlow(read("pins"))
     val pins: StateFlow<List<Station>> = _pins
     private val _recent = MutableStateFlow(read("recent"))
@@ -36,6 +40,24 @@ class Store private constructor(ctx: Context) {
     private fun write(key: String, list: List<Station>) = prefs.edit().putString(key, Station.toArray(list).toString()).apply()
     private fun writeOps(list: List<JSONObject>) = prefs.edit().putString("pending", JSONArray(list).toString()).apply()
 
+    init {
+        // First run: start with David's pinned stations, shipped with the app (assets/default_pins.json).
+        if (_pins.value.isEmpty() && !prefs.getBoolean("seeded", false)) {
+            try { setPins(Station.list(JSONArray(ctx.assets.open("default_pins.json").bufferedReader().readText()))) } catch (_: Exception) {}
+            prefs.edit().putBoolean("seeded", true).apply()
+        }
+    }
+
+    /** Turning sync on offers every pin held here to the PC (it ignores ones it has); then the PC's list is the truth. */
+    @Synchronized fun setSyncOn(on: Boolean) {
+        if (on == _syncOn.value) return
+        prefs.edit().putBoolean("syncOn", on).apply(); _syncOn.value = on
+        if (on) { val l = _pins.value.map { JSONObject().put("op", "add").put("station", it.toJson()) }; _pending.value = l; writeOps(l) }
+        else { _pending.value = emptyList(); writeOps(emptyList()); _sync.value = SyncState(0, null) }
+        onSyncChange?.invoke(on)
+    }
+    var onSyncChange: ((Boolean) -> Unit)? = null
+
     fun isPinned(uuid: String) = _pins.value.any { it.uuid == uuid }
 
     @Synchronized fun pin(s: Station) {
@@ -53,7 +75,7 @@ class Store private constructor(ctx: Context) {
         setPins(l); queue(JSONObject().put("op", "move").put("uuid", uuid).put("to", at))
     }
     private fun setPins(l: List<Station>) { _pins.value = l; write("pins", l); remember(l) }
-    private fun queue(op: JSONObject) { val l = _pending.value + op; _pending.value = l; writeOps(l); onChange?.invoke() }
+    private fun queue(op: JSONObject) { if (!_syncOn.value) return; val l = _pending.value + op; _pending.value = l; writeOps(l); onChange?.invoke() }
     var onChange: (() -> Unit)? = null
 
     // ---- used by PcSync
