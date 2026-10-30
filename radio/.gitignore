@@ -7,5 +7,3 @@ local.properties
 *.aab
 *.keystore
 *.jks
-# The PC's address and secret key baked into the app at build time (see app/build.gradle.kts).
-pc.properties

@@ -48,14 +48,11 @@ fun RadioApp(a: MainActivity, store: Store) {
     val now by a.now
     val pins by store.pins.collectAsStateWithLifecycle()
     val recent by store.recent.collectAsStateWithLifecycle()
-    val sync by store.sync.collectAsStateWithLifecycle()
-    val pending by store.pending.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     Scaffold(containerColor = Ink, topBar = {
         Row(Modifier.statusBarsPadding().fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("RADIO", fontFamily = Mono, fontWeight = FontWeight.Medium, letterSpacing = 3.sp, fontSize = 18.sp, color = Amber, modifier = Modifier.weight(1f))
-            SyncChip(sync, pending.size) { a.syncNow() }
         }
     }, bottomBar = { NowPlaying(a, now, pins, store) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
@@ -79,26 +76,12 @@ fun RadioApp(a: MainActivity, store: Store) {
 }
 
 @Composable
-private fun SyncChip(s: Store.SyncState, waiting: Int, onClick: () -> Unit) {
-    val (text, color) = when {
-        s.busy -> "Syncing…" to Fog
-        s.error != null -> (if (waiting > 0) "${s.error} · $waiting waiting" else s.error) to Rose
-        s.syncedAt > 0 -> "Synced with PC" to Fog
-        else -> "Not synced yet" to Dim
-    }
-    Row(Modifier.clickable(onClick = onClick).border(1.dp, Line).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (s.error != null) Icons.Default.CloudOff else Icons.Default.CloudDone, null, tint = color, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(6.dp)); Text(text, color = color, fontSize = 11.sp, maxLines = 1)
-    }
-}
-
-@Composable
 private fun PinnedList(a: MainActivity, store: Store, pins: List<Station>, now: com.david.radio.Now) {
-    if (pins.isEmpty()) { Empty("No pinned stations yet. Find one in Search and tap its star. Pins are shared with the PC."); return }
+    if (pins.isEmpty()) { Empty("No pinned stations yet. Find one in Search and tap its star."); return }
     var editing by remember { mutableStateOf(false) }
     Column {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${pins.size} pinned · the same on the PC", color = Dim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("${pins.size} pinned", color = Dim, fontSize = 12.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = { editing = !editing }) { Text(if (editing) "DONE" else "ORDER", fontSize = 11.sp, letterSpacing = 1.5.sp) }
         }
         LazyColumn(Modifier.fillMaxSize()) {

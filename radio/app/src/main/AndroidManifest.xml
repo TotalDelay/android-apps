@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Stations stream over plain http too, and the PC is reached over Tailscale with http. -->
+    <!-- Stations stream over plain http too. -->
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

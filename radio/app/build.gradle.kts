@@ -1,13 +1,8 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The PC's Tailscale address and the phone door's key (same as Photo to PC), baked in so pinned
-// stations sync with the PC right after install. pc.properties is next to this folder, not in git.
-val pc = Properties().apply { rootProject.file("pc.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
 
 android {
     namespace = "com.david.radio"
@@ -17,11 +12,9 @@ android {
         applicationId = "com.david.radio"
         minSdk = 33
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.3"
+        versionCode = 4
+        versionName = "1.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "PC_ADDRESS", "\"${pc.getProperty("address", "")}\"")
-        buildConfigField("String", "PC_KEY", "\"${pc.getProperty("key", "")}\"")
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
@@ -49,7 +42,11 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-session:$media3")
-    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")  // only to cancel the old sync jobs
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
 }

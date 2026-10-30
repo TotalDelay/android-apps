@@ -14,7 +14,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
-import com.david.radio.data.PcSync
+import com.david.radio.data.Legacy
 import com.david.radio.data.Station
 import com.david.radio.data.Store
 import com.david.radio.play.RadioService
@@ -35,8 +35,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         store = Store.get(this)
-        store.onChange = { lifecycleScope.launch { if (!PcSync.run(this@MainActivity)) PcSync.soon(this@MainActivity) } }
-        PcSync.schedule(this)
+        Legacy.cancelOldJobs(this)
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent { RadioTheme { RadioApp(this, store) } }
     }
@@ -50,7 +49,6 @@ class MainActivity : ComponentActivity() {
             c.addListener(object : Player.Listener { override fun onEvents(player: Player, events: Player.Events) = refresh() })
             refresh()
         }, MoreExecutors.directExecutor())
-        lifecycleScope.launch { PcSync.run(this@MainActivity) }
     }
     override fun onStop() { controller?.release(); controller = null; super.onStop() }
 
@@ -76,5 +74,4 @@ class MainActivity : ComponentActivity() {
     fun prev() { controller?.let { if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() else if (it.mediaItemCount > 1) it.seekToDefaultPosition(it.mediaItemCount - 1) } }
     fun random(pool: List<Station>) { if (pool.isEmpty()) return; val recent = store.recent.value.take(10).map { it.uuid }.toSet(); val p = pool.filter { it.uuid !in recent }.ifEmpty { pool }; play(p.random(), pool) }
     fun sleep(minutes: Int) { controller?.sendCustomCommand(SessionCommand(RadioService.CMD_SLEEP, Bundle.EMPTY), Bundle().apply { putInt("minutes", minutes) }) }
-    fun syncNow() { lifecycleScope.launch { PcSync.run(this@MainActivity) } }
 }
