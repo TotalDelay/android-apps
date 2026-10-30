@@ -62,6 +62,7 @@ class RadioService : MediaLibraryService() {
                 if (retries++ < 6 && player.currentMediaItem != null) main.postDelayed({ player.prepare(); player.play() }, 3000L * retries)
             }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) retries = 0 }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { main.removeCallbacks(beat); main.post(beat) }
             // The stream's song title (ICY): shown as the item's title, the station as its artist, so the
             // notification, the lock screen and the car show the song too (only metadata changes, playback goes on).
             override fun onMetadata(metadata: androidx.media3.common.Metadata) {
@@ -88,9 +89,20 @@ class RadioService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        Resume.note(this, null)
         scope.cancel(); main.removeCallbacksAndMessages(null)
         session.release(); player.release()
         super.onDestroy()
+    }
+
+    // ---- picking up after an update: while it plays it notes the station every 30 s; an update from the PC closes
+    // the app mid-play, and Resume (on MY_PACKAGE_REPLACED) starts that station again if the note is fresh.
+    private val beat = object : Runnable {
+        override fun run() {
+            val playing = player.playWhenReady && player.currentMediaItem != null
+            Resume.note(this@RadioService, if (playing) player.currentMediaItem?.mediaId else null)
+            if (playing) main.postDelayed(this, 30_000)
+        }
     }
 
     // ---- sleep timer: fades out over the last 20 seconds, then pauses

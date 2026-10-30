@@ -16,8 +16,8 @@ android {
         applicationId = "com.david.modularity"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
         buildConfigField("String", "PC_ADDRESS", "\"${pc.getProperty("address", "")}\"")
         buildConfigField("String", "PC_KEY", "\"${pc.getProperty("key", "")}\"")
     }

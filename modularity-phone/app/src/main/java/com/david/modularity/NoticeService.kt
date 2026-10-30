@@ -20,6 +20,7 @@ import kotlin.concurrent.thread
  * few kinds it needs: "notice" for done / waiting for you / stopped, and quick questions). Each becomes
  * a phone notification; tapping it opens that chat. A quick question has an Accept button that takes the
  * proposed answer, like the card on the PC. It reconnects by itself (PC asleep, phone out of signal).
+ * It also hands apps sent from the PC to the Installer (each time it connects, and on "phoneapp.ready").
  */
 class NoticeService : Service() {
     @Volatile private var running = false
@@ -32,6 +33,7 @@ class NoticeService : Service() {
         nm.createNotificationChannel(NotificationChannel(CH_LINK, "Connection to the PC", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         nm.createNotificationChannel(NotificationChannel(CH_NOTICE, "Done and waiting for you", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_QUESTION, "Quick questions", NotificationManager.IMPORTANCE_HIGH))
+        Installer.channels(nm)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -49,11 +51,12 @@ class NoticeService : Service() {
         while (running) {
             val pc = Pc(this)
             try {
-                val c = URL("${pc.base}/events?type=notice,question.asked,question.closed").openConnection() as HttpURLConnection
+                val c = URL("${pc.base}/events?type=notice,question.asked,question.closed,phoneapp.ready").openConnection() as HttpURLConnection
                 c.setRequestProperty("x-key", pc.key)
                 c.connectTimeout = 10_000; c.readTimeout = 60_000   // the stream sends a ping every 20 s
                 c.inputStream.bufferedReader().use { r ->
                     wait = 3_000L
+                    Installer.check(this)   // apps the PC kept for the phone while it was away
                     while (running) {
                         val line = r.readLine() ?: break
                         if (line.startsWith("data: ")) try { onEvent(JSONObject(line.substring(6))) } catch (_: Exception) {}
@@ -88,6 +91,7 @@ class NoticeService : Service() {
                     .setContentIntent(openApp(session, id)).setAutoCancel(true).build())
             }
             "question.closed" -> nm.cancel(ev.optString("question").hashCode())
+            "phoneapp.ready" -> Installer.check(this)
         }
     }
 
