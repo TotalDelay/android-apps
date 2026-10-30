@@ -17,8 +17,8 @@ android {
         applicationId = "com.david.radio"
         minSdk = 33
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.2"
+        versionCode = 3
+        versionName = "1.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PC_ADDRESS", "\"${pc.getProperty("address", "")}\"")
         buildConfigField("String", "PC_KEY", "\"${pc.getProperty("key", "")}\"")

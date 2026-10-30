@@ -40,7 +40,7 @@ import com.david.radio.data.Store
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val TABS = listOf("Pinned", "Search", "Recent")
+private val TABS = listOf("Pinned", "Search", "Globe", "Recent")
 private val ORDERS = listOf("clickcount" to "Popular", "votes" to "Most liked", "clicktrend" to "Trending", "bitrate" to "Best sound", "random" to "Random")
 
 @Composable
@@ -71,6 +71,7 @@ fun RadioApp(a: MainActivity, store: Store) {
             when (tab) {
                 0 -> PinnedList(a, store, pins, now)
                 1 -> SearchTab(a, store, now)
+                2 -> GlobeTab(a, store, now)
                 else -> StationList(recent, now, store, empty = "Nothing played yet.") { s -> a.play(s, recent) }
             }
         }
@@ -171,7 +172,7 @@ private fun Filter(label: String, set: Boolean, options: List<Pair<String, Strin
 }
 
 @Composable
-private fun StationList(list: List<Station>, now: com.david.radio.Now, store: Store, empty: String, play: (Station) -> Unit) {
+internal fun StationList(list: List<Station>, now: com.david.radio.Now, store: Store, empty: String, play: (Station) -> Unit) {
     if (list.isEmpty()) { Empty(empty); return }
     val pins by store.pins.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState()) {
