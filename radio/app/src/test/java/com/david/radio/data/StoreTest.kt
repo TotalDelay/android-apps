@@ -42,4 +42,27 @@ class StoreTest {
         Store(f.prefs)
         assertFalse(f.m.containsKey("pending")); assertFalse(f.m.containsKey("syncedAt"))
     }
+
+    @Test fun freshInstallHasNoPins() {
+        val f = Fake()
+        assertTrue(Store(f.prefs).pins.value.isEmpty())
+    }
+
+    @Test fun oldPinsAreClearedOnceThenNewPinsStay() {
+        val f = Fake()
+        f.m["pins"] = Station.toArray(listOf(st(1), st(2))).toString(); f.m["seeded"] = true
+        val a = Store(f.prefs)
+        assertTrue(a.pins.value.isEmpty())
+        assertFalse(f.m.containsKey("seeded"))
+        a.pin(st(7))
+        // next start, and the one after: the new pin is kept
+        assertEquals(listOf("u7"), Store(f.prefs).pins.value.map { it.uuid })
+        assertEquals(listOf("u7"), Store(f.prefs).pins.value.map { it.uuid })
+    }
+
+    @Test fun recentIsNotCleared() {
+        val f = Fake()
+        f.m["recent"] = Station.toArray(listOf(st(3))).toString()
+        assertEquals(listOf("u3"), Store(f.prefs).recent.value.map { it.uuid })
+    }
 }
