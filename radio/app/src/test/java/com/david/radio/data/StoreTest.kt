@@ -12,6 +12,7 @@ class StoreTest {
             when (method.name) {
                 "getString" -> m[a[0] as String] ?: a[1]
                 "contains" -> m.containsKey(a[0])
+                "getBoolean" -> m[a[0] as String] ?: a[1]
                 "edit" -> editor()
                 else -> null
             }
@@ -19,7 +20,7 @@ class StoreTest {
         private fun editor(): Any {
             val e = arrayOfNulls<Any>(1)
             e[0] = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences.Editor::class.java)) { _, method, a ->
-                when (method.name) { "putString" -> m[a[0] as String] = a[1]; "remove" -> m.remove(a[0]) }
+                when (method.name) { "putString", "putBoolean" -> m[a[0] as String] = a[1]; "remove" -> m.remove(a[0]) }
                 e[0]
             }
             return e[0]!!
