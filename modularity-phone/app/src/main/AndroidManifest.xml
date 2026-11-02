@@ -4,6 +4,7 @@
     <!-- The whole app comes from the PC over Tailscale (plain http on the private network). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Notices (done, waiting for you, quick questions) while the app is closed: a small always-on connection. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

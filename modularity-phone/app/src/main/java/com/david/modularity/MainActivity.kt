@@ -5,16 +5,21 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Base64
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -47,6 +52,10 @@ class MainActivity : ComponentActivity() {
     private var filePick: ValueCallback<Array<Uri>>? = null
     private var cameraFile: Uri? = null
     private var offline = false
+    private var pendingAudioPermission: PermissionRequest? = null
+    private var dictationPending = false
+    private var recognizer: SpeechRecognizer? = null
+    private var isDictating = false
 
     private val chooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val cb = filePick ?: return@registerForActivityResult
@@ -62,6 +71,23 @@ class MainActivity : ComponentActivity() {
         cb.onReceiveValue(picked)
     }
     private val askNotices = registerForActivityResult(ActivityResultContracts.RequestPermission()) { NoticeService.start(this) }
+    private val askAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val req = pendingAudioPermission
+        pendingAudioPermission = null
+        if (granted) {
+            req?.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            if (dictationPending) {
+                dictationPending = false
+                startDictation()
+            }
+        } else {
+            req?.deny()
+            if (dictationPending) {
+                dictationPending = false
+                sendDictationEvent("error", "", "Microphone permission denied")
+            }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,6 +130,19 @@ class MainActivity : ComponentActivity() {
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { recreate(); return true }
         }
         web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val audio = request.resources.filter { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
+                if (audio.isNotEmpty()) {
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(audio.toTypedArray())
+                    } else {
+                        pendingAudioPermission = request
+                        askAudio.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                } else {
+                    request.deny()
+                }
+            }
             override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 filePick?.onReceiveValue(null)
                 filePick = cb
@@ -134,6 +173,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); web.saveState(out) }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try { recognizer?.destroy() } catch (_: Exception) {}
+        recognizer = null
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -206,6 +251,119 @@ class MainActivity : ComponentActivity() {
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
     }
 
+    fun isDictationAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(this)
+
+    fun startDictation() {
+        runOnUiThread {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                dictationPending = true
+                askAudio.launch(Manifest.permission.RECORD_AUDIO)
+                return@runOnUiThread
+            }
+            if (isDictating) {
+                stopDictation()
+                return@runOnUiThread
+            }
+            try {
+                recognizer?.destroy()
+                recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                    setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            isDictating = true
+                            sendDictationEvent("ready", "")
+                        }
+                        override fun onBeginningOfSpeech() {
+                            sendDictationEvent("speaking", "")
+                        }
+                        override fun onRmsChanged(rmsdB: Float) {}
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onEndOfSpeech() {
+                            sendDictationEvent("waiting", "")
+                        }
+                        override fun onError(error: Int) {
+                            isDictating = false
+                            val msg = when (error) {
+                                SpeechRecognizer.ERROR_AUDIO -> "Audio recording error"
+                                SpeechRecognizer.ERROR_CLIENT -> "Client error"
+                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permission denied"
+                                SpeechRecognizer.ERROR_NETWORK -> "Network error"
+                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network timeout"
+                                SpeechRecognizer.ERROR_NO_MATCH -> "No speech recognized"
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Recognition service busy"
+                                SpeechRecognizer.ERROR_SERVER -> "Server error"
+                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected"
+                                else -> "Recognition error $error"
+                            }
+                            sendDictationEvent("error", "", msg)
+                        }
+                        override fun onResults(results: Bundle?) {
+                            isDictating = false
+                            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            val text = matches?.firstOrNull() ?: ""
+                            sendDictationEvent("result", text)
+                        }
+                        override fun onPartialResults(partialResults: Bundle?) {
+                            val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            val text = matches?.firstOrNull() ?: ""
+                            if (text.isNotBlank()) {
+                                sendDictationEvent("partial", text)
+                            }
+                        }
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                    })
+                }
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                }
+                recognizer?.startListening(intent)
+            } catch (e: Exception) {
+                isDictating = false
+                sendDictationEvent("error", "", e.message ?: "Failed to start recognition")
+            }
+        }
+    }
+
+    fun stopDictation() {
+        runOnUiThread {
+            if (!isDictating && recognizer == null) return@runOnUiThread
+            try {
+                recognizer?.stopListening()
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun cancelDictation() {
+        runOnUiThread {
+            isDictating = false
+            try { recognizer?.cancel() } catch (_: Exception) {}
+            sendDictationEvent("cancelled", "")
+        }
+    }
+
+    private fun sendDictationEvent(type: String, text: String, error: String = "") {
+        val json = JSONObject().apply {
+            put("type", type)
+            put("text", text)
+            put("error", error)
+        }.toString()
+        runOnUiThread {
+            web.evaluateJavascript("""
+                (function() {
+                    var d = $json;
+                    var ev = new CustomEvent('modularity-dictation', { detail: d });
+                    window.dispatchEvent(ev);
+                    try {
+                        if (window.modularityPhone && window.modularityPhone.forwardDictation) {
+                            window.modularityPhone.forwardDictation(d);
+                        }
+                    } catch(e) {}
+                })();
+            """.trimIndent(), null)
+        }
+    }
+
     inner class Bridge {
         /** A link clicked in the page (ui/lib.js): open it in the phone's browser. */
         @JavascriptInterface fun openUrl(url: String) {
@@ -223,5 +381,10 @@ class MainActivity : ComponentActivity() {
                 NoticeService.start(this@MainActivity)
             }
         }
+        @JavascriptInterface fun startDictation() = this@MainActivity.startDictation()
+        @JavascriptInterface fun stopDictation() = this@MainActivity.stopDictation()
+        @JavascriptInterface fun cancelDictation() = this@MainActivity.cancelDictation()
+        @JavascriptInterface fun isDictationAvailable(): Boolean = this@MainActivity.isDictationAvailable()
+        @JavascriptInterface fun isDictating(): Boolean = isDictating
     }
 }
