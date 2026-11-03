@@ -7,6 +7,11 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import java.net.HttpURLConnection
+import java.net.URL
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
@@ -54,8 +59,10 @@ class MainActivity : ComponentActivity() {
     private var offline = false
     private var pendingAudioPermission: PermissionRequest? = null
     private var dictationPending = false
-    private var recognizer: SpeechRecognizer? = null
-    private var isDictating = false
+    private var audioRecord: AudioRecord? = null
+    private var audioThread: Thread? = null
+    private var pcmBuffer: ByteArrayOutputStream? = null
+    @Volatile private var isRecordingAudio = false
 
     private val chooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val cb = filePick ?: return@registerForActivityResult
@@ -170,14 +177,28 @@ class MainActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             askNotices.launch(Manifest.permission.POST_NOTIFICATIONS)
         else NoticeService.start(this)
+
+        Installer.onUpdateReady = { id, label, version ->
+            val json = JSONObject().apply {
+                put("id", id)
+                put("label", label)
+                put("version", version)
+            }.toString()
+            runOnUiThread {
+                web.evaluateJavascript("""
+                    window.dispatchEvent(new CustomEvent('modularity-update-ready', { detail: $json }));
+                """.trimIndent(), null)
+            }
+        }
     }
 
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); web.saveState(out) }
 
     override fun onDestroy() {
         super.onDestroy()
-        try { recognizer?.destroy() } catch (_: Exception) {}
-        recognizer = null
+        isRecordingAudio = false
+        try { audioRecord?.release() } catch (_: Exception) {}
+        audioRecord = null
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -263,100 +284,172 @@ class MainActivity : ComponentActivity() {
         for (c in s) append(cyrToLat[c] ?: c)
     }
 
-    fun isDictationAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(this)
+    fun isDictationAvailable(): Boolean = true
 
     fun startDictation() {
         runOnUiThread {
-            if (!isDictationAvailable()) {
-                sendDictationEvent("error", "", "Speech recognition not available on this device")
-                return@runOnUiThread
-            }
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 dictationPending = true
                 askAudio.launch(Manifest.permission.RECORD_AUDIO)
                 return@runOnUiThread
             }
-            if (isDictating) {
+            if (isRecordingAudio) {
                 stopDictation()
                 return@runOnUiThread
             }
-            try {
-                recognizer?.destroy()
-                recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                    setRecognitionListener(object : RecognitionListener {
-                        override fun onReadyForSpeech(params: Bundle?) {
-                            isDictating = true
-                            sendDictationEvent("ready", "")
-                        }
-                        override fun onBeginningOfSpeech() {
-                            sendDictationEvent("speaking", "")
-                        }
-                        override fun onRmsChanged(rmsdB: Float) {}
-                        override fun onBufferReceived(buffer: ByteArray?) {}
-                        override fun onEndOfSpeech() {
-                            sendDictationEvent("waiting", "")
-                        }
-                        override fun onError(error: Int) {
-                            isDictating = false
-                            val msg = when (error) {
-                                SpeechRecognizer.ERROR_AUDIO -> "Audio recording error"
-                                SpeechRecognizer.ERROR_CLIENT -> "Client error"
-                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permission denied"
-                                SpeechRecognizer.ERROR_NETWORK -> "Network error"
-                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network timeout"
-                                SpeechRecognizer.ERROR_NO_MATCH -> "No speech recognized"
-                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Recognition service busy"
-                                SpeechRecognizer.ERROR_SERVER -> "Server error"
-                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected"
-                                else -> "Recognition error $error"
-                            }
-                            sendDictationEvent("error", "", msg)
-                        }
-                        override fun onResults(results: Bundle?) {
-                            isDictating = false
-                            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            val text = matches?.firstOrNull() ?: ""
-                            sendDictationEvent("result", text)
-                        }
-                        override fun onPartialResults(partialResults: Bundle?) {
-                            val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            val text = matches?.firstOrNull() ?: ""
-                            if (text.isNotBlank()) {
-                                sendDictationEvent("partial", text)
-                            }
-                        }
-                        override fun onEvent(eventType: Int, params: Bundle?) {}
-                    })
-                }
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                }
-                recognizer?.startListening(intent)
-            } catch (e: Exception) {
-                isDictating = false
-                sendDictationEvent("error", "", e.message ?: "Failed to start recognition")
+            startAudioRecording()
+        }
+    }
+
+    private fun startAudioRecording() {
+        val sampleRate = 16000
+        val channelConfig = AudioFormat.CHANNEL_IN_MONO
+        val audioFormat = AudioFormat.ENCODING_PCM_16BIT
+        val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+        if (minBuf <= 0) {
+            sendDictationEvent("error", "", "Microphone format not supported")
+            return
+        }
+        val bufSize = maxOf(minBuf * 2, 4096)
+        try {
+            audioRecord?.release()
+            val rec = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, channelConfig, audioFormat, bufSize)
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                sendDictationEvent("error", "", "Failed to initialize microphone")
+                return
             }
+            rec.startRecording()
+            audioRecord = rec
+            isRecordingAudio = true
+            pcmBuffer = ByteArrayOutputStream()
+            sendDictationEvent("ready", "")
+            sendDictationEvent("speaking", "")
+
+            audioThread = thread(name = "dictation-record") {
+                val buf = ByteArray(bufSize)
+                while (isRecordingAudio) {
+                    val n = rec.read(buf, 0, buf.size)
+                    if (n > 0) {
+                        synchronized(pcmBuffer!!) {
+                            pcmBuffer?.write(buf, 0, n)
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            isRecordingAudio = false
+            try { audioRecord?.release() } catch (_: Exception) {}
+            audioRecord = null
+            sendDictationEvent("error", "", e.message ?: "Failed to start recording")
         }
     }
 
     fun stopDictation() {
         runOnUiThread {
-            if (!isDictating && recognizer == null) return@runOnUiThread
-            try {
-                recognizer?.stopListening()
-            } catch (_: Exception) {}
+            if (!isRecordingAudio && audioRecord == null) return@runOnUiThread
+            isRecordingAudio = false
+            sendDictationEvent("waiting", "")
+
+            thread(name = "dictation-finish") {
+                try { audioThread?.join(1500) } catch (_: Exception) {}
+                audioThread = null
+                try {
+                    audioRecord?.stop()
+                    audioRecord?.release()
+                } catch (_: Exception) {}
+                audioRecord = null
+
+                val pcm = synchronized(pcmBuffer ?: return@thread) { pcmBuffer?.toByteArray() }
+                pcmBuffer = null
+                if (pcm == null || pcm.size < 1600) {
+                    sendDictationEvent("error", "", "No speech detected (too short)")
+                    return@thread
+                }
+
+                val wavBytes = makeWav(pcm, 16000, 1, 16)
+                sendToTranscribe(wavBytes)
+            }
         }
     }
 
     fun cancelDictation() {
         runOnUiThread {
-            isDictating = false
-            try { recognizer?.cancel() } catch (_: Exception) {}
+            isRecordingAudio = false
+            try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
+            audioRecord = null
+            audioThread = null
+            pcmBuffer = null
             sendDictationEvent("cancelled", "")
         }
     }
+
+    private fun sendToTranscribe(wavBytes: ByteArray) {
+        try {
+            val url = URL("${pc.base}/transcribe")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "audio/wav")
+                setRequestProperty("x-key", pc.key)
+                connectTimeout = 10_000
+                readTimeout = 30_000
+                setFixedLengthStreamingMode(wavBytes.size)
+            }
+            conn.outputStream.use { it.write(wavBytes) }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val resp = conn.inputStream.bufferedReader().readText()
+                val json = JSONObject(resp)
+                val text = json.optString("text", "").trim()
+                if (text.isNotBlank()) {
+                    sendDictationEvent("result", text)
+                } else {
+                    sendDictationEvent("error", "", "No speech detected")
+                }
+            } else {
+                val err = try { conn.errorStream?.bufferedReader()?.readText() } catch (_: Exception) { null }
+                sendDictationEvent("error", "", "Transcription error ($code): ${err ?: ""}")
+            }
+        } catch (e: Exception) {
+            sendDictationEvent("error", "", "PC dictation error: ${e.message}")
+        }
+    }
+
+    private fun makeWav(pcm: ByteArray, sampleRate: Int, channels: Int, bitsPerSample: Int): ByteArray {
+        val out = ByteArrayOutputStream(44 + pcm.size)
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val blockAlign = channels * bitsPerSample / 8
+        val totalDataLen = pcm.size + 36
+
+        out.write("RIFF".toByteArray())
+        out.write(intToByteArray(totalDataLen))
+        out.write("WAVE".toByteArray())
+        out.write("fmt ".toByteArray())
+        out.write(intToByteArray(16))
+        out.write(shortToByteArray(1))
+        out.write(shortToByteArray(channels))
+        out.write(intToByteArray(sampleRate))
+        out.write(intToByteArray(byteRate))
+        out.write(shortToByteArray(blockAlign))
+        out.write(shortToByteArray(bitsPerSample))
+        out.write("data".toByteArray())
+        out.write(intToByteArray(pcm.size))
+        out.write(pcm)
+        return out.toByteArray()
+    }
+
+    private fun intToByteArray(v: Int): ByteArray = byteArrayOf(
+        (v and 0xff).toByte(),
+        ((v shr 8) and 0xff).toByte(),
+        ((v shr 16) and 0xff).toByte(),
+        ((v shr 24) and 0xff).toByte()
+    )
+
+    private fun shortToByteArray(v: Int): ByteArray = byteArrayOf(
+        (v and 0xff).toByte(),
+        ((v shr 8) and 0xff).toByte()
+    )
 
     private fun sendDictationEvent(type: String, text: String, error: String = "") {
         val clean = toLatin(text)
@@ -401,6 +494,15 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun stopDictation() = this@MainActivity.stopDictation()
         @JavascriptInterface fun cancelDictation() = this@MainActivity.cancelDictation()
         @JavascriptInterface fun isDictationAvailable(): Boolean = this@MainActivity.isDictationAvailable()
-        @JavascriptInterface fun isDictating(): Boolean = isDictating
+        @JavascriptInterface fun isDictating(): Boolean = isRecordingAudio
+        @JavascriptInterface fun launchUpdate(appId: String? = null) {
+            runOnUiThread {
+                val launched = Installer.launchConfirm(this@MainActivity, appId)
+                if (!launched) {
+                    val pc = Pc(this@MainActivity)
+                    openOutside("${pc.base}/modularity.apk")
+                }
+            }
+        }
     }
 }

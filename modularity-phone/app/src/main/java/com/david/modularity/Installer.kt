@@ -34,10 +34,24 @@ object Installer {
     private val queue = Executors.newSingleThreadExecutor()
     private val taken = ConcurrentHashMap.newKeySet<String>()   // ids handed to Android in this run of the app
     private val hashes = ConcurrentHashMap<String, Pair<Long, String>>()   // installed file -> (modified, sha256)
+    val pendingConfirms = ConcurrentHashMap<String, Intent>()
+    var onUpdateReady: ((id: String, label: String, version: String) -> Unit)? = null
 
     fun check(ctx: Context) {
         val app = ctx.applicationContext
         queue.execute { try { look(app) } catch (_: Exception) {} }
+    }
+
+    fun launchConfirm(ctx: Context, id: String?): Boolean {
+        val intent = (if (id != null) pendingConfirms[id] else null) ?: pendingConfirms.values.firstOrNull()
+        if (intent != null) {
+            try {
+                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (_: Exception) {}
+        }
+        check(ctx)
+        return false
     }
 
     private fun look(ctx: Context) {
@@ -93,10 +107,14 @@ object Installer {
             val (state, detail) = when (status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     val confirm = i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    if (confirm != null) nm.notify(code, Notification.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_notice)
-                        .setContentTitle("Install $label").setContentText("Tap to install it. Later updates go in without a tap.")
-                        .setContentIntent(PendingIntent.getActivity(ctx, code, confirm, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-                        .setAutoCancel(true).build())
+                    if (confirm != null) {
+                        pendingConfirms[id] = confirm
+                        onUpdateReady?.invoke(id, label, version)
+                        nm.notify(code, Notification.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_notice)
+                            .setContentTitle("Install $label").setContentText("Tap to install it. Later updates go in without a tap.")
+                            .setContentIntent(PendingIntent.getActivity(ctx, code, confirm, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                            .setAutoCancel(true).build())
+                    }
                     "needs-tap" to null
                 }
                 PackageInstaller.STATUS_SUCCESS -> {
