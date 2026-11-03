@@ -497,11 +497,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun isDictating(): Boolean = isRecordingAudio
         @JavascriptInterface fun launchUpdate(appId: String? = null) {
             runOnUiThread {
-                val launched = Installer.launchConfirm(this@MainActivity, appId)
-                if (!launched) {
-                    val pc = Pc(this@MainActivity)
-                    openOutside("${pc.base}/modularity.apk")
-                }
+                Installer.launchConfirm(this@MainActivity, appId)
             }
         }
     }
